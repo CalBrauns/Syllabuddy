@@ -3,15 +3,6 @@ import isoWeek from 'dayjs/plugin/isoWeek'
 
 dayjs.extend(isoWeek)
 
-const TYPE_COLORS = {
-  exam:       '#ef4444',
-  assignment: '#3b82f6',
-  project:    '#a855f7',
-  quiz:       '#f97316',
-  reading:    '#22c55e',
-  other:      '#6b7280',
-}
-
 const TYPE_ICONS = {
   exam: '📝',
   assignment: '📄',
@@ -99,7 +90,7 @@ export default function SemesterView({ plan }) {
               {tasks.length === 0
                 ? <span className="text-xs text-gray-800 italic">No deadlines</span>
                 : tasks.map(t => {
-                    const color = TYPE_COLORS[t.type] || t.color
+                    const color = t.color
                     return (
                       <span
                         key={t.id}

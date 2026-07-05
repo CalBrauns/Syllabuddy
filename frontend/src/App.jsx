@@ -1,11 +1,13 @@
 import { useEffect, useState, useCallback } from 'react'
 import dayjs from 'dayjs'
 import isoWeek from 'dayjs/plugin/isoWeek'
+import { SignedIn, SignedOut, SignInButton, UserButton, useAuth } from '@clerk/clerk-react'
 import Sidebar from './components/Sidebar'
 import Calendar from './components/Calendar'
 import TodayPanel from './components/TodayPanel'
 import AddTaskModal from './components/AddTaskModal'
-import { getClasses, getPlan, getLimits, toggleTask } from './api'
+import SettingsModal from './components/SettingsModal'
+import { getClasses, getPlan, getLimits, toggleTask, setTokenGetter } from './api'
 
 dayjs.extend(isoWeek)
 
@@ -14,15 +16,47 @@ function thisMonday() {
 }
 
 export default function App() {
+  const { getToken } = useAuth()
+
+  useEffect(() => {
+    setTokenGetter(getToken)
+  }, [getToken])
+
+  return (
+    <>
+      <SignedOut>
+        <div className="min-h-screen bg-black flex items-center justify-center">
+          <div className="text-center">
+            <div className="w-10 h-10 rounded-lg bg-white flex items-center justify-center text-black font-bold text-lg mx-auto mb-4">S</div>
+            <h1 className="text-white text-xl font-bold mb-1">Syllabuddy</h1>
+            <p className="text-gray-500 text-sm mb-6">Your semester, organized.</p>
+            <SignInButton mode="modal">
+              <button className="rounded-lg bg-white text-black text-sm font-bold px-6 py-2.5 hover:bg-gray-200 transition">
+                Sign in
+              </button>
+            </SignInButton>
+          </div>
+        </div>
+      </SignedOut>
+      <SignedIn>
+        <AppInner />
+      </SignedIn>
+    </>
+  )
+}
+
+function AppInner() {
   const [classes, setClasses] = useState([])
   const [limits, setLimits] = useState(null)
   const [plan, setPlan] = useState(null)
+  const [vacations, setVacations] = useState([])
   const [loading, setLoading] = useState(true)
   const [view, setView] = useState('week')
   const [currentDate, setCurrentDate] = useState(thisMonday)
   const [visibleClasses, setVisibleClasses] = useState(new Set())
   const [showAddTask, setShowAddTask] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -35,6 +69,7 @@ export default function App() {
       setClasses(cls)
       setLimits(lim)
       setPlan(p)
+      setVacations(p.vacations ?? [])
       setVisibleClasses(prev => {
         const allIds = new Set(cls.map(c => c.id))
         if (prev.size === 0) return allIds
@@ -143,10 +178,15 @@ export default function App() {
           visibleClasses={visibleClasses}
           onToggleClass={toggleClass}
           onRefresh={refresh}
+          vacations={vacations}
           onAddTask={() => { setShowAddTask(true); setMobileMenuOpen(false) }}
           onMobileClose={() => setMobileMenuOpen(false)}
         />
       </div>
+
+      {showSettings && (
+        <SettingsModal onClose={() => setShowSettings(false)} onRefresh={refresh} />
+      )}
 
       {showAddTask && (
         <AddTaskModal
@@ -162,6 +202,20 @@ export default function App() {
           <div>
             <h1 className="text-xl font-bold text-white">Syllabuddy</h1>
             <p className="text-sm text-gray-600 mt-0.5">Your schedule and upcoming deadlines</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowSettings(true)}
+              title="Study settings"
+              className="text-gray-600 hover:text-white border border-gray-800 hover:border-gray-600 rounded-lg p-2 transition"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
+                  d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 010 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 010-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28z" />
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+            </button>
+            <UserButton afterSignOutUrl="/" />
           </div>
         </div>
 

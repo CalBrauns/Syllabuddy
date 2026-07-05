@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import dayjs from 'dayjs'
 
 function urgencyColor(dueDate) {
@@ -8,13 +9,12 @@ function urgencyColor(dueDate) {
   return '#22c55e'
 }
 
-const TYPE_COLORS = {
-  exam:       '#ef4444',
-  assignment: '#3b82f6',
-  project:    '#a855f7',
-  quiz:       '#f97316',
-  reading:    '#22c55e',
-  other:      '#6b7280',
+function studyUrgencyColor(blockDate, dueDate) {
+  const days = dayjs(dueDate).diff(dayjs(blockDate).startOf('day'), 'day')
+  if (days <= 1) return '#ef4444'
+  if (days <= 4) return '#f97316'
+  if (days < 7)  return '#eab308'
+  return '#22c55e'
 }
 
 const TYPE_ICONS = {
@@ -32,6 +32,16 @@ export default function TodayPanel({ plan, onToggle }) {
   const todayDue = plan?.tasks?.filter(t => t.due_date === today) ?? []
   const totalHours = todayBlocks.reduce((s, b) => s + b.hours, 0)
   const maxBlockHours = Math.max(...todayBlocks.map(b => b.hours), 0.1)
+  const [checkedBlocks, setCheckedBlocks] = useState(new Set())
+
+  function toggleBlock(key) {
+    setCheckedBlocks(prev => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
 
   const greeting = getGreeting()
 
@@ -97,15 +107,26 @@ export default function TodayPanel({ plan, onToggle }) {
       {todayBlocks.length > 0 && (
         <div className="space-y-3">
           {todayBlocks.map((block, i) => {
-            const color = TYPE_COLORS[block.type] || block.color
+            const blockKey = `${block.task_id}-${block.date}`
+            const isChecked = checkedBlocks.has(blockKey)
+            const urgency = studyUrgencyColor(block.date, block.due_date)
             const pct = Math.round((block.hours / maxBlockHours) * 100)
             return (
-              <div key={i}>
+              <div key={i} className={isChecked ? 'opacity-50' : ''}>
                 <div className="flex items-center justify-between mb-1.5">
                   <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={() => toggleBlock(blockKey)}
+                      className="shrink-0 w-3.5 h-3.5 rounded cursor-pointer"
+                      style={{ accentColor: urgency }}
+                    />
+                    <div className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: urgency }} />
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-gray-200 truncate leading-none">{block.task_title}</p>
+                      <p className={`text-sm font-medium truncate leading-none ${isChecked ? 'line-through text-gray-600' : 'text-gray-200'}`}>
+                        {block.task_title}
+                      </p>
                       <p className="text-[10px] text-gray-600 mt-0.5">{block.class_name}</p>
                     </div>
                   </div>
@@ -114,7 +135,7 @@ export default function TodayPanel({ plan, onToggle }) {
                 <div className="h-px rounded-full bg-gray-900">
                   <div
                     className="h-px rounded-full transition-all"
-                    style={{ width: `${pct}%`, backgroundColor: color }}
+                    style={{ width: `${pct}%`, backgroundColor: isChecked ? '#4b5563' : urgency }}
                   />
                 </div>
               </div>
@@ -130,7 +151,7 @@ export default function TodayPanel({ plan, onToggle }) {
           {todayDue.length > 0 ? ` · ${todayDue.length} due` : ''}
         </p>
         <div className="flex gap-1">
-          {[...new Set(todayBlocks.map(b => TYPE_COLORS[b.type] || b.color))].map(color => (
+          {[...new Set(todayBlocks.map(b => b.color))].map(color => (
             <span key={color} className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: color }} />
           ))}
         </div>

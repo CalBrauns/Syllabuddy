@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import dayjs from 'dayjs'
 import isoWeek from 'dayjs/plugin/isoWeek'
 import { deleteTask } from '../api'
@@ -180,6 +181,16 @@ export default function Calendar({ view, onViewChange, currentDate, onNavigate, 
 
 function WeekView({ monday, today, tasksByDay, blocksByDay, onDelete, onToggle }) {
   const days = Array.from({ length: 7 }, (_, i) => dayjs(monday).add(i, 'day'))
+  const [checkedBlocks, setCheckedBlocks] = useState(new Set())
+
+  function toggleBlock(key) {
+    setCheckedBlocks(prev => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
 
   return (
     <div className="overflow-x-auto -mx-4 md:mx-0 px-4 md:px-0">
@@ -200,7 +211,7 @@ function WeekView({ monday, today, tasksByDay, blocksByDay, onDelete, onToggle }
           >
             {/* Day header */}
             <div className={`px-3 pt-3 pb-2.5 border-b ${isToday ? 'border-white/10' : 'border-gray-900'}`}>
-              <p className={`text-[9px] font-bold uppercase tracking-widest ${isWeekend ? 'text-gray-700' : 'text-gray-500'}`}>
+              <p className={`text-[13px] font-bold uppercase tracking-widest ${isWeekend ? 'text-gray-700' : 'text-gray-500'}`}>
                 {day.format('ddd')}
               </p>
               <div className={`mt-1 w-7 h-7 flex items-center justify-center rounded-full text-sm font-bold
@@ -209,24 +220,33 @@ function WeekView({ monday, today, tasksByDay, blocksByDay, onDelete, onToggle }
               </div>
             </div>
 
-            {/* Due tasks */}
-            <div className="flex-1 p-2 space-y-1.5 overflow-hidden">
-              {tasks.map(t => (
-                <DueCard key={t.id} task={t} onDelete={onDelete} onToggle={onToggle} />
-              ))}
-            </div>
-
             {/* Study blocks */}
             {blocks.length > 0 && (
-              <div className={`px-2 pb-2 pt-2 border-t ${isToday ? 'border-white/5' : 'border-gray-900'}`}>
-                <p className="text-[9px] text-gray-500 uppercase tracking-widest font-semibold mb-1.5 px-1">
+              <div className={`px-2 pt-2 pb-2 border-b ${isToday ? 'border-white/5' : 'border-gray-900'}`}>
+                <p className="text-[13px] text-gray-500 uppercase tracking-widest font-semibold mb-1.5 px-1">
                   {fmtMins(totalHours)} study
                 </p>
                 <div className="space-y-1">
-                  {blocks.map((b, i) => <StudyBlock key={i} block={b} onToggle={onToggle} />)}
+                  {blocks.slice(0, 3).map((b, i) => {
+                    const blockKey = `${b.task_id}-${b.date}`
+                    return <StudyBlock key={i} block={b} checked={checkedBlocks.has(blockKey)} onToggle={() => toggleBlock(blockKey)} />
+                  })}
+                  {blocks.length > 3 && (
+                    <p className="text-[11px] text-gray-600 px-1">+{blocks.length - 3} more</p>
+                  )}
                 </div>
               </div>
             )}
+
+            {/* Due tasks */}
+            <div className="flex-1 p-2 space-y-1.5 overflow-hidden">
+              {tasks.slice(0, 3).map(t => (
+                <DueCard key={t.id} task={t} onDelete={onDelete} onToggle={onToggle} />
+              ))}
+              {tasks.length > 3 && (
+                <p className="text-[11px] text-gray-600 px-1">+{tasks.length - 3} more</p>
+              )}
+            </div>
           </div>
         )
       })}
@@ -248,7 +268,7 @@ function MonthView({ monthStart, today, tasksByDay, blocksByDay, onDelete, onTog
     <div className="flex flex-col gap-1 flex-1">
       <div className="grid grid-cols-7 gap-1">
         {DOW.map(d => (
-          <div key={d} className="text-center text-[10px] font-semibold text-gray-700 uppercase tracking-wider py-1">
+          <div key={d} className="text-center text-[12px] font-semibold text-gray-700 uppercase tracking-wider py-1">
             {d}
           </div>
         ))}
@@ -274,7 +294,7 @@ function MonthView({ monthStart, today, tasksByDay, blocksByDay, onDelete, onTog
                     : 'border-gray-900/50 bg-black/40'}`}
             >
               {/* Day number */}
-              <div className={`w-5 h-5 flex items-center justify-center rounded-full text-[11px] font-bold mb-1
+              <div className={`w-5 h-5 flex items-center justify-center rounded-full text-[13px] font-bold mb-1
                 ${isToday ? 'bg-white text-black' : inMonth ? 'text-gray-400' : 'text-gray-800'}`}>
                 {day.format('D')}
               </div>
@@ -283,7 +303,7 @@ function MonthView({ monthStart, today, tasksByDay, blocksByDay, onDelete, onTog
               <div className="space-y-0.5 flex-1">
                 {tasks.slice(0, 3).map(t => {
                   const done = Boolean(t.hidden)
-                  const color = done ? '#4b5563' : urgencyColor(t.due_date)
+                  const checkColor = done ? t.color : urgencyColor(t.due_date)
                   return (
                     <div
                       key={t.id}
@@ -295,26 +315,29 @@ function MonthView({ monthStart, today, tasksByDay, blocksByDay, onDelete, onTog
                         onChange={() => onToggle?.(t.id)}
                         onClick={e => e.stopPropagation()}
                         className="shrink-0 w-2.5 h-2.5 cursor-pointer"
-                        style={{ accentColor: color }}
+                        style={{ accentColor: checkColor }}
                       />
-                      <span className={`text-[10px] truncate flex-1 ${done ? 'line-through text-gray-600' : 'text-gray-400'}`}>{t.title}</span>
+                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: t.color }} />
+                      <span className={`text-[12px] truncate flex-1 ${done ? 'line-through text-gray-600' : 'text-gray-400'}`}>{t.title}</span>
                       <button
                         onClick={e => { e.stopPropagation(); onDelete(t.id) }}
-                        className="opacity-0 group-hover:opacity-100 text-gray-700 hover:text-red-400 transition text-[10px] shrink-0"
+                        className="opacity-0 group-hover:opacity-100 text-gray-700 hover:text-red-400 transition text-[12px] shrink-0"
                       >✕</button>
                     </div>
                   )
                 })}
                 {tasks.length > 3 && (
-                  <p className="text-[10px] text-gray-700 pl-1">+{tasks.length - 3} more</p>
+                  <p className="text-[12px] text-gray-700 pl-1">+{tasks.length - 3} more</p>
                 )}
               </div>
 
               {/* Study indicator */}
               {totalStudy > 0 && (
                 <div className="flex items-center gap-1 mt-1 pt-1 border-t border-gray-900">
-                  <div className="w-1.5 h-1.5 rounded-full bg-gray-700 shrink-0" />
-                  <span className="text-[9px] text-gray-500">{fmtMins(totalStudy)}</span>
+                  {blocks.slice(0, 4).map((b, i) => (
+                    <div key={i} className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: studyUrgencyColor(b.date, b.due_date) }} />
+                  ))}
+                  <span className="text-[13px] text-gray-500 ml-0.5">{fmtMins(totalStudy)}</span>
                 </div>
               )}
             </div>
@@ -329,15 +352,23 @@ function MonthView({ monthStart, today, tasksByDay, blocksByDay, onDelete, onTog
 
 function urgencyColor(dueDate) {
   const days = dayjs(dueDate).diff(dayjs().startOf('day'), 'day')
-  if (days <= 1) return '#ef4444'  // red: today or tomorrow
-  if (days <= 4) return '#f97316'  // orange: 2–4 days
-  if (days < 7)  return '#eab308'  // yellow: 5–6 days
-  return '#22c55e'                  // green: 7+ days
+  if (days <= 1) return '#ef4444'
+  if (days <= 4) return '#f97316'
+  if (days < 7)  return '#eab308'
+  return '#22c55e'
+}
+
+function studyUrgencyColor(blockDate, dueDate) {
+  const days = dayjs(dueDate).diff(dayjs(blockDate).startOf('day'), 'day')
+  if (days <= 1) return '#ef4444'  // red: day before due
+  if (days <= 4) return '#f97316'  // orange: 2–4 days out
+  if (days < 7)  return '#eab308'  // yellow: 5–6 days out
+  return '#22c55e'                  // green: 7+ days out
 }
 
 function DueCard({ task, onDelete, onToggle }) {
   const done = Boolean(task.hidden)
-  const color = done ? '#4b5563' : urgencyColor(task.due_date)
+  const color = done ? task.color : urgencyColor(task.due_date)
 
   return (
     <div className={`group rounded-lg border transition p-2 ${done ? 'border-gray-900 opacity-50' : 'bg-gray-950 border-gray-900 hover:border-gray-700'}`}>
@@ -352,16 +383,16 @@ function DueCard({ task, onDelete, onToggle }) {
           style={{ accentColor: color }}
         />
         <div className="flex-1 min-w-0">
-          <p className={`text-[11px] font-medium leading-snug truncate ${done ? 'line-through text-gray-600' : 'text-gray-200'}`}>
+          <p className={`text-[13px] font-medium leading-snug truncate ${done ? 'line-through text-gray-600' : 'text-gray-200'}`}>
             {task.title}
           </p>
-          <p className="text-[9px] mt-0.5 font-medium" style={{ color }}>
+          <p className="text-[13px] mt-0.5 font-medium" style={{ color }}>
             {TYPE_LABELS[task.type] || 'Task'} · {task.estimated_hours}h
           </p>
         </div>
         <button
           onClick={() => onDelete(task.id)}
-          className="opacity-0 group-hover:opacity-100 text-gray-700 hover:text-red-400 transition text-[10px] shrink-0 mt-0.5"
+          className="opacity-0 group-hover:opacity-100 text-gray-700 hover:text-red-400 transition text-[12px] shrink-0 mt-0.5"
         >✕</button>
       </div>
     </div>
@@ -376,21 +407,22 @@ function fmtMins(hours) {
   return m === 0 ? `${h}h` : `${h}h ${m}m`
 }
 
-function StudyBlock({ block, onToggle }) {
-  const done = Boolean(block.hidden)
-  const color = TYPE_COLORS[block.type] || block.color
+function StudyBlock({ block, checked, onToggle }) {
+  const typeColor = TYPE_COLORS[block.type] || block.color
+  const urgency = studyUrgencyColor(block.date, block.due_date)
 
   return (
-    <div className={`flex items-center gap-1.5 px-1 py-0.5 rounded hover:bg-gray-900 transition ${done ? 'opacity-50' : ''}`}>
+    <div className={`flex items-center gap-1.5 px-1 py-0.5 rounded hover:bg-gray-900 transition ${checked ? 'opacity-50' : ''}`}>
       <input
         type="checkbox"
-        checked={done}
-        onChange={() => onToggle?.(block.task_id)}
+        checked={checked}
+        onChange={onToggle}
         onClick={e => e.stopPropagation()}
         className="shrink-0 w-3 h-3 rounded cursor-pointer"
-        style={{ accentColor: color }}
+        style={{ accentColor: urgency }}
       />
-      <span className={`text-[10px] truncate ${done ? 'line-through text-gray-600' : 'text-gray-300'}`}>
+      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: urgency }} />
+      <span className={`text-[12px] truncate ${checked ? 'line-through text-gray-600' : 'text-gray-300'}`}>
         {fmtMins(block.hours)} · {block.task_title}
       </span>
     </div>

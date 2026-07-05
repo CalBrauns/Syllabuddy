@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { uploadSyllabus, deleteClass, startCheckout } from '../api'
+import { uploadSyllabus, deleteClass, startCheckout, addVacation, deleteVacation } from '../api'
 
-export default function Sidebar({ classes, limits, visibleClasses, onToggleClass, onRefresh, onAddTask, onMobileClose }) {
+export default function Sidebar({ classes, limits, visibleClasses, onToggleClass, onRefresh, onAddTask, onMobileClose, vacations }) {
   const [dragging, setDragging] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -172,9 +172,97 @@ export default function Sidebar({ classes, limits, visibleClasses, onToggleClass
 
               {error && <p className="mt-2 text-[10px] text-red-400">{error}</p>}
             </div>
+
+            {/* Vacation / Time Off */}
+            <VacationSection vacations={vacations} onRefresh={onRefresh} />
           </>
         )}
       </div>
     </aside>
+  )
+}
+
+function VacationSection({ vacations = [], onRefresh }) {
+  const [adding, setAdding] = useState(false)
+  const [label, setLabel] = useState('')
+  const [start, setStart] = useState('')
+  const [end, setEnd] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  async function handleAdd() {
+    if (!start || !end) return
+    setSaving(true)
+    await addVacation(label || 'Time Off', start, end)
+    setLabel(''); setStart(''); setEnd('')
+    setAdding(false)
+    setSaving(false)
+    onRefresh()
+  }
+
+  async function handleDelete(id) {
+    await deleteVacation(id)
+    onRefresh()
+  }
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-3">
+        <p className="text-[9px] font-bold text-gray-700 uppercase tracking-widest">Time Off</p>
+        <button
+          onClick={() => setAdding(a => !a)}
+          className="text-[10px] text-gray-500 hover:text-white transition font-semibold"
+        >{adding ? 'Cancel' : '+ Add'}</button>
+      </div>
+
+      {adding && (
+        <div className="flex flex-col gap-2 mb-3">
+          <input
+            type="text"
+            placeholder="Label (e.g. Spring Break)"
+            value={label}
+            onChange={e => setLabel(e.target.value)}
+            className="w-full rounded-lg bg-gray-950 border border-gray-800 text-xs text-white px-2 py-1.5 placeholder-gray-700 focus:outline-none focus:border-gray-600"
+          />
+          <div className="flex gap-1.5">
+            <input
+              type="date"
+              value={start}
+              onChange={e => setStart(e.target.value)}
+              className="flex-1 rounded-lg bg-gray-950 border border-gray-800 text-xs text-white px-2 py-1.5 focus:outline-none focus:border-gray-600"
+            />
+            <input
+              type="date"
+              value={end}
+              onChange={e => setEnd(e.target.value)}
+              className="flex-1 rounded-lg bg-gray-950 border border-gray-800 text-xs text-white px-2 py-1.5 focus:outline-none focus:border-gray-600"
+            />
+          </div>
+          <button
+            onClick={handleAdd}
+            disabled={!start || !end || saving}
+            className="w-full rounded-lg bg-white text-black text-xs font-bold py-1.5 transition hover:bg-gray-200 disabled:opacity-40"
+          >{saving ? 'Saving…' : 'Save'}</button>
+        </div>
+      )}
+
+      {vacations.length === 0 && !adding && (
+        <p className="text-xs text-gray-700 italic">No time off added.</p>
+      )}
+
+      <ul className="space-y-1">
+        {vacations.map(v => (
+          <li key={v.id} className="group flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-gray-900 transition">
+            <div>
+              <p className="text-xs text-gray-300">{v.label || 'Time Off'}</p>
+              <p className="text-[10px] text-gray-600">{v.start_date} – {v.end_date}</p>
+            </div>
+            <button
+              onClick={() => handleDelete(v.id)}
+              className="text-gray-800 hover:text-red-400 opacity-0 group-hover:opacity-100 transition text-[10px]"
+            >✕</button>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
