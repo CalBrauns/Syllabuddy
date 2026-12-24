@@ -26,7 +26,7 @@ os.environ.update(
 with psycopg.connect(TEST_URL) as conn:
     conn.execute(f"CREATE SCHEMA {SCHEMA}")
     conn.execute(f"SET search_path = {SCHEMA}")
-    for role in ("anon", "authenticated"):  # Supabase has these built in
+    for role in ("anon", "authenticated", "service_role"):  # Supabase has these built in
         if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
             conn.execute(f"CREATE ROLE {role}")
     for path in sorted((Path(__file__).parent.parent / "supabase" / "migrations").glob("*.sql")):
