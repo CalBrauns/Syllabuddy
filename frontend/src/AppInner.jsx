@@ -12,6 +12,7 @@ import SessionModal from './components/SessionModal'
 import FeedbackModal from './components/FeedbackModal'
 import AccountModal from './components/AccountModal'
 import TestProgress from './components/TestProgress'
+import NeedsDate from './components/NeedsDate'
 import { getClasses, getPlan, getLimits, toggleTask, setSessionDone, moveSession, skipDay, resetSession, saveTheme } from './api'
 import { blockKey } from './time'
 import { applyTheme, savedTheme } from './themes'
@@ -151,6 +152,7 @@ export default function AppInner({ UserButton, signOut = async () => window.loca
   const filteredPlan = plan ? {
     ...plan,
     tasks: plan.tasks?.filter(t => visibleClasses.has(t.class_id)) ?? [],
+    undated: plan.undated?.filter(t => visibleClasses.has(t.class_id)) ?? [],
     blocks: plan.blocks?.filter(b => visibleClasses.has(b.class_id)) ?? [],
     shortfalls: plan.shortfalls?.filter(s => visibleClasses.has(s.class_id)) ?? [],
   } : null
@@ -287,6 +289,8 @@ export default function AppInner({ UserButton, signOut = async () => window.loca
         )}
 
         {filteredPlan && <TestProgress plan={filteredPlan} onRefresh={() => refresh({ quiet: true })} onEditTask={setEditTask} />}
+
+        {filteredPlan && <NeedsDate tasks={filteredPlan.undated} onChanged={() => refresh({ quiet: true })} />}
 
         {filteredPlan && <StatsBar plan={filteredPlan} currentDate={currentDate} view={view} />}
 

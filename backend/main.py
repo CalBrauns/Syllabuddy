@@ -154,7 +154,7 @@ def upload_syllabus(
 class ImportTask(BaseModel):
     title: Title
     type: TaskType
-    due_date: Date
+    due_date: Date | None = None  # some syllabi announce dates later
     description: Text = ""
     estimated_hours: float = Field(gt=0, le=100)
     topics: Topics = []
@@ -234,7 +234,8 @@ def edit_task(task_id: int, fields: TaskEdit, user_id: str = Depends(get_current
 # ── Study plan ────────────────────────────────────────────────────────────────
 
 def _build_plan(user_id: str, today: date, now: int) -> dict:
-    tasks = db.get_tasks(user_id, include_hidden=True)
+    everything = db.get_tasks(user_id, include_hidden=True)
+    tasks = [t for t in everything if t["due_date"]]
     settings = db.get_scheduler_settings(user_id)
     sessions = db.get_sessions(user_id)
     vacations = db.get_vacations(user_id)
@@ -246,6 +247,7 @@ def _build_plan(user_id: str, today: date, now: int) -> dict:
     )
     return {
         "tasks":       tasks,
+        "undated":     [t for t in everything if not t["due_date"]],
         "blocks":      scheduler.finished_blocks(tasks, sessions) + plan["blocks"],
         "busy":        busy,
         "study_hours": [settings["study_start"], settings["study_end"]],
@@ -321,6 +323,8 @@ def _own_session(session_id: int, user_id: str) -> dict:
 
 
 def _check_before_due(day: str, done: bool, task: dict):
+    if not task["due_date"]:
+        raise HTTPException(status_code=400, detail="Add a due date to this first.")
     if not done and day >= task["due_date"]:
         raise HTTPException(status_code=400, detail=f"Pick a day before it's due ({task['due_date']}).")
 

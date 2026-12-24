@@ -31,7 +31,7 @@ IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 FILE_TYPES = (".pdf", ".docx", *IMAGE_TYPES)
 TASK_TYPES = ("exam", "assignment", "project", "reading", "quiz", "other")
 
-SYSTEM_PROMPT = """You are a study planner assistant. Parse the provided college syllabus text and extract every graded item, due date, exam, and major deadline.
+SYSTEM_PROMPT = """You are a study planner assistant. Parse the provided college syllabus text and extract everything the student has to study for, prepare or hand in.
 
 Return ONLY a raw JSON object with this exact shape — no prose, no markdown:
 {
@@ -69,6 +69,10 @@ Topics — important:
 - Never guess. If the syllabus doesn't show what a test covers, return [].
 - project: 3 to 6 short steps in order, e.g. ["Research", "Outline", "Draft", "Edit"], using the syllabus's own milestones if it has them.
 - everything else: [].
+
+Leave out:
+- School paperwork: tuition, fee, refund, add, drop and withdrawal deadlines.
+- Holidays, breaks, office hours, and class meetings or attendance with nothing to prepare.
 
 Recurring tasks:
 - If the syllabus mentions a task that repeats on a schedule (e.g. "weekly homework due every Friday", "quiz every Monday"), generate one task per occurrence for the full semester.

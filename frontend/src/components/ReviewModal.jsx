@@ -11,8 +11,8 @@ export default function ReviewModal({ draft, onClose, onSaved }) {
   const [name, setName] = useState(draft.class_name)
   const [tasks, setTasks] = useState(() =>
     draft.tasks
-      .map((t, i) => ({ ...t, key: i, needsDate: !t.due_date, due_date: t.due_date ?? '', topicsText: t.topics.join(', ') }))
-      .sort((a, b) => b.needsDate - a.needsDate || Boolean(b.check) - Boolean(a.check)))
+      .map((t, i) => ({ ...t, key: i, undated: !t.due_date, due_date: t.due_date ?? '', topicsText: t.topics.join(', ') }))
+      .sort((a, b) => a.undated - b.undated || Boolean(b.check) - Boolean(a.check)))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -20,7 +20,7 @@ export default function ReviewModal({ draft, onClose, onSaved }) {
     setTasks(prev => prev.map(t => t.key === key ? { ...t, [field]: value } : t))
 
   const missing = tasks.filter(t => !t.due_date).length
-  const toCheck = tasks.filter(t => t.check).length
+  const toCheck = tasks.filter(t => t.check && t.due_date).length
   const dated = tasks.filter(t => t.due_date)
   const old = dated.length > 0 && dated.every(t => t.due_date < dayjs().format('YYYY-MM-DD'))
   const invalid = !name.trim() || tasks.some(t => !t.title.trim() || !(Number(t.estimated_hours) > 0))
@@ -32,7 +32,7 @@ export default function ReviewModal({ draft, onClose, onSaved }) {
       await importClass({
         class_name: name.trim(),
         tasks: tasks.map(t => ({
-          title: t.title.trim(), type: t.type, due_date: t.due_date, description: t.description,
+          title: t.title.trim(), type: t.type, due_date: t.due_date || null, description: t.description,
           estimated_hours: Number(t.estimated_hours),
           topics: TOPIC_LABEL[t.type] ? parseTopics(t.topicsText) : [],
         })),
@@ -51,7 +51,7 @@ export default function ReviewModal({ draft, onClose, onSaved }) {
       onClose={onClose}
       footer={<>
         <button onClick={onClose} className={secondaryCls}>Discard</button>
-        <button onClick={save} disabled={saving || missing > 0 || invalid} className={primaryCls}>
+        <button onClick={save} disabled={saving || invalid} className={primaryCls}>
           {saving ? 'Saving…' : 'Build my plan'}
         </button>
       </>}
@@ -72,7 +72,7 @@ export default function ReviewModal({ draft, onClose, onSaved }) {
       )}
       {missing > 0 && (
         <p className="text-sm text-warn border border-warn/30 bg-warn/5 rounded-lg px-3 py-2 mb-4">
-          {missing === 1 ? '1 item has' : `${missing} items have`} no date in the syllabus. Add the date, or remove it for now.
+          {missing === 1 ? '1 item has' : `${missing} items have`} no date in the syllabus. Add any you know at the bottom of this list. The rest are saved, and you can add their dates later.
         </p>
       )}
       {error && <p role="alert" className="text-sm text-danger mb-4">{error}</p>}
@@ -133,7 +133,7 @@ export default function ReviewModal({ draft, onClose, onSaved }) {
         ))}
       </ul>
       {tasks.length === 0 && (
-        <p className="text-sm text-muted py-4">Nothing with a due date was found. You can save the class and add tasks yourself.</p>
+        <p className="text-sm text-muted py-4">Nothing to study for or hand in was found. You can save the class and add tasks yourself.</p>
       )}
     </Modal>
   )

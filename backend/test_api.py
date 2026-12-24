@@ -421,3 +421,22 @@ def test_huge_requests_are_refused():
     headers = {"content-type": "application/json"}
     assert client.post("/classes/import", content=chunks, headers=headers).status_code == 413
     assert client.get("/openapi.json").status_code == 404
+
+
+def test_items_without_a_date_wait_until_they_get_one():
+    item = {"title": "Midterm", "type": "exam", "estimated_hours": 4}
+    dated = {**item, "title": "Final", "due_date": day(20)}
+    assert client.post("/classes/import", json={
+        "class_name": "Economics", "tasks": [{**item, "due_date": None}, dated]}).status_code == 200
+
+    plan = client.get("/plan").json()
+    assert [t["title"] for t in plan["tasks"]] == ["Final"]
+    assert {b["task_title"] for b in plan["blocks"]} == {"Final"}
+    [waiting] = plan["undated"]
+    assert client.post("/sessions", json={
+        "task_id": waiting["id"], "date": day(1), "start": 600, "hours": 1}).status_code == 400
+
+    client.patch(f"/tasks/{waiting['id']}", json={"due_date": day(10)})
+    plan = client.get("/plan").json()
+    assert plan["undated"] == []
+    assert {b["task_title"] for b in plan["blocks"]} == {"Midterm", "Final"}
