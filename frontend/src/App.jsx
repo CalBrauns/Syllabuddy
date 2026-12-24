@@ -10,9 +10,11 @@ import SettingsModal from './components/SettingsModal'
 import ReviewModal from './components/ReviewModal'
 import MyWeekModal from './components/MyWeekModal'
 import SessionModal from './components/SessionModal'
+import AccountModal from './components/AccountModal'
 import TestProgress from './components/TestProgress'
-import { getClasses, getPlan, getLimits, toggleTask, setSessionDone, moveSession, skipDay, resetSession, setTokenGetter } from './api'
+import { getClasses, getPlan, getLimits, toggleTask, setSessionDone, moveSession, skipDay, resetSession, saveTheme, setTokenGetter } from './api'
 import { blockKey } from './time'
+import { applyTheme, savedTheme } from './themes'
 
 dayjs.extend(isoWeek)
 
@@ -30,13 +32,13 @@ export default function App() {
   return (
     <>
       <SignedOut>
-        <div className="min-h-screen bg-black flex items-center justify-center">
+        <div className="min-h-screen bg-page flex items-center justify-center">
           <div className="text-center">
-            <div className="w-10 h-10 rounded-lg bg-white flex items-center justify-center text-black font-bold text-lg mx-auto mb-4">S</div>
-            <h1 className="text-white text-xl font-bold mb-1">Syllabuddy</h1>
-            <p className="text-gray-500 text-sm mb-6">Your semester, organized.</p>
+            <div className="w-10 h-10 rounded-lg bg-primary flex items-center justify-center text-on-primary font-bold text-lg mx-auto mb-4">S</div>
+            <h1 className="text-fg text-xl font-bold mb-1">Syllabuddy</h1>
+            <p className="text-muted text-sm mb-6">Your semester, organized.</p>
             <SignInButton mode="modal">
-              <button className="rounded-lg bg-white text-black text-sm font-bold px-6 py-2.5 hover:bg-gray-200 transition">
+              <button className="rounded-lg bg-primary text-on-primary text-sm font-bold px-6 py-2.5 hover:opacity-90 transition">
                 Sign in
               </button>
             </SignInButton>
@@ -64,8 +66,11 @@ function AppInner() {
   const [showSettings, setShowSettings] = useState(false)
   const [showMyWeek, setShowMyWeek] = useState(false)
   const [draft, setDraft] = useState(null)
+  const [editTask, setEditTask] = useState(null)
+  const [showAccount, setShowAccount] = useState(false)
   const [openBlock, setOpenBlock] = useState(null)
   const [error, setError] = useState('')
+  const [theme, setTheme] = useState(savedTheme)
 
   const refresh = useCallback(async ({ quiet = false } = {}) => {
     if (!quiet) setLoading(true)
@@ -77,6 +82,10 @@ function AppInner() {
       ])
       setClasses(cls)
       setLimits(lim)
+      if (lim.theme) {
+        applyTheme(lim.theme)
+        setTheme(lim.theme)
+      }
       setPlan(p)
       setVacations(p.vacations ?? [])
       setVisibleClasses(prev => {
@@ -109,6 +118,12 @@ function AppInner() {
       return { ...prev, tasks, blocks }
     })
     toggleTask(id)
+  }
+
+  function chooseTheme(id) {
+    applyTheme(id)
+    setTheme(id)
+    saveTheme(id).catch(e => setError(e.message))
   }
 
   // Save a change to a session, then re-plan around it
@@ -172,15 +187,15 @@ function AppInner() {
     <div className="flex min-h-screen flex-col md:flex-row">
 
       {/* Mobile header */}
-      <header className="md:hidden flex items-center justify-between px-4 py-3 border-b border-gray-900 bg-black sticky top-0 z-30">
+      <header className="md:hidden flex items-center justify-between px-4 py-3 border-b border-line bg-surface sticky top-0 z-30">
         <div className="flex items-center gap-2">
-          <div className="w-5 h-5 rounded bg-white flex items-center justify-center text-black font-bold text-[10px]">S</div>
-          <span className="text-sm font-semibold text-white">Syllabuddy</span>
+          <div className="w-5 h-5 rounded bg-primary flex items-center justify-center text-on-primary font-bold text-[10px]">S</div>
+          <span className="text-sm font-semibold text-fg">Syllabuddy</span>
         </div>
         <div className="ml-auto mr-3 flex"><UserButton afterSignOutUrl="/" /></div>
         <button
           onClick={() => setMobileMenuOpen(true)}
-          className="text-gray-500 hover:text-white p-1 transition"
+          className="text-muted hover:text-fg p-1 transition"
           aria-label="Open menu"
         >
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -192,7 +207,7 @@ function AppInner() {
       {/* Mobile backdrop */}
       {mobileMenuOpen && (
         <div
-          className="md:hidden fixed inset-0 z-40 bg-black/70"
+          className="md:hidden fixed inset-0 z-40 bg-overlay"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
@@ -214,6 +229,7 @@ function AppInner() {
           onMobileClose={() => setMobileMenuOpen(false)}
           onDraft={d => { setDraft(d); setMobileMenuOpen(false) }}
           onOpenMyWeek={() => { setShowMyWeek(true); setMobileMenuOpen(false) }}
+          onOpenAccount={() => { setShowAccount(true); setMobileMenuOpen(false) }}
           onOpenSettings={() => { setShowSettings(true); setMobileMenuOpen(false) }}
         />
       </div>
@@ -243,10 +259,13 @@ function AppInner() {
         <SettingsModal onClose={() => setShowSettings(false)} onRefresh={refresh} />
       )}
 
-      {showAddTask && (
+      {showAccount && <AccountModal premium={limits?.premium ?? false} theme={theme} onTheme={chooseTheme} onClose={() => setShowAccount(false)} />}
+
+      {(showAddTask || editTask) && (
         <AddTaskModal
           classes={classes}
-          onClose={() => setShowAddTask(false)}
+          task={editTask}
+          onClose={() => { setShowAddTask(false); setEditTask(null) }}
           onRefresh={refresh}
         />
       )}
@@ -255,14 +274,14 @@ function AppInner() {
         {/* Desktop header */}
         <div className="hidden md:flex items-center justify-between">
           <div>
-            <h1 className="text-xl font-bold text-white">Syllabuddy</h1>
-            <p className="text-sm text-gray-600 mt-0.5">Your schedule and upcoming deadlines</p>
+            <h1 className="text-xl font-bold text-fg">Syllabuddy</h1>
+            <p className="text-sm text-faint mt-0.5">Your schedule and upcoming deadlines</p>
           </div>
           <div className="flex items-center gap-2">
             <button
               onClick={() => setShowSettings(true)}
               title="Study settings"
-              className="text-gray-600 hover:text-white border border-gray-800 hover:border-gray-600 rounded-lg p-2 transition"
+              className="text-faint hover:text-fg bg-surface border border-line hover:border-line-strong rounded-lg p-2 transition"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
@@ -279,26 +298,26 @@ function AppInner() {
         {filteredPlan && <ShortfallNotice shortfalls={filteredPlan.shortfalls} />}
 
         {error && (
-          <p role="alert" className="flex justify-between gap-3 rounded-xl border border-red-500/30 px-5 py-3 text-sm text-red-300">
+          <p role="alert" className="flex justify-between gap-3 rounded-xl border border-danger/30 bg-surface px-5 py-3 text-sm text-danger">
             {error}
             <button onClick={() => setError('')} aria-label="Dismiss">✕</button>
           </p>
         )}
 
         {filteredPlan && classes.length > 0 && filteredPlan.busy.length === 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800 px-5 py-4">
-            <p className="text-sm text-gray-300">Add your class and work times so study sessions don't land on top of them.</p>
-            <button onClick={() => setShowMyWeek(true)} className="rounded-lg bg-white text-black text-sm font-bold px-4 py-2 hover:bg-gray-200">Set up my week</button>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-5 py-4">
+            <p className="text-sm text-strong">Add your class and work times so study sessions don't land on top of them.</p>
+            <button onClick={() => setShowMyWeek(true)} className="rounded-lg bg-primary text-on-primary text-sm font-bold px-4 py-2 hover:opacity-90">Set up my week</button>
           </div>
         )}
 
-        {filteredPlan && <TestProgress plan={filteredPlan} onRefresh={() => refresh({ quiet: true })} />}
+        {filteredPlan && <TestProgress plan={filteredPlan} onRefresh={() => refresh({ quiet: true })} onEditTask={setEditTask} />}
 
         {filteredPlan && <StatsBar plan={filteredPlan} currentDate={currentDate} view={view} />}
 
         {loading ? (
           <div className="flex items-center justify-center flex-1">
-            <div className="w-6 h-6 border border-gray-700 border-t-white rounded-full animate-spin" />
+            <div className="w-6 h-6 border border-line-strong border-t-fg rounded-full animate-spin" />
           </div>
         ) : (
           <Calendar
@@ -311,6 +330,7 @@ function AppInner() {
             onToggle={handleToggle}
             onToggleBlock={handleToggleBlock}
             onOpenBlock={setOpenBlock}
+            onEditTask={setEditTask}
             onMoveBlock={(...args) => change(() => moveSession(...args)).catch(e => setError(e.message))}
           />
         )}
@@ -322,16 +342,16 @@ function AppInner() {
 function ShortfallNotice({ shortfalls }) {
   if (!shortfalls?.length) return null
   return (
-    <div className="rounded-xl border border-yellow-500/20 bg-yellow-500/5 px-5 py-4">
-      <p className="text-sm font-semibold text-gray-200">Some study time doesn't fit yet</p>
+    <div className="rounded-xl border border-warn/40 bg-surface px-5 py-4">
+      <p className="text-sm font-semibold text-strong">Some study time doesn't fit yet</p>
       <ul className="mt-2 space-y-1">
         {shortfalls.map(s => (
-          <li key={s.task_id} className="text-sm text-gray-400">
+          <li key={s.task_id} className="text-sm text-muted">
             {s.task_title}{s.class_name ? ` (${s.class_name})` : ''}: {s.hours}h more needed before {dayjs(s.due_date).format('ddd, MMM D')}
           </li>
         ))}
       </ul>
-      <p className="text-xs text-gray-500 mt-2">
+      <p className="text-xs text-muted mt-2">
         Check off sessions you've finished, raise your daily study cap, or lower the task's hours.
       </p>
     </div>
@@ -363,9 +383,9 @@ function StatsBar({ plan, currentDate, view }) {
   return (
     <div className="flex flex-wrap gap-2">
       {stats.map(s => (
-        <div key={s.label} className="bg-black border border-gray-900 rounded-lg px-3 py-2 flex items-center gap-2.5">
-          <p className="text-base font-bold text-white">{s.value}</p>
-          <p className="text-[10px] text-gray-600 uppercase tracking-widest font-semibold">{s.label}</p>
+        <div key={s.label} className="bg-surface border border-line rounded-lg px-3 py-2 flex items-center gap-2.5">
+          <p className="text-base font-bold text-fg">{s.value}</p>
+          <p className="text-[10px] text-faint uppercase tracking-widest font-semibold">{s.label}</p>
         </div>
       ))}
     </div>

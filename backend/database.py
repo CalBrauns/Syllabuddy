@@ -1,242 +1,304 @@
-import json
+"""Postgres storage (Supabase). The schema lives in supabase/migrations."""
 import os
-import sqlite3
-from pathlib import Path
+from datetime import date
+from uuid import UUID
 
-DB_PATH = Path(os.getenv("DB_PATH", str(Path(__file__).parent / "study.db")))
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL is not set. See README.md for where to find it in Supabase.")
+
+pool = ConnectionPool(
+    DATABASE_URL,
+    min_size=1,
+    max_size=int(os.getenv("DB_POOL_SIZE", "5")),
+    # Supabase's transaction pooler doesn't support prepared statements
+    kwargs={"row_factory": dict_row, "prepare_threshold": None},
+    check=ConnectionPool.check_connection,
+    open=True,
+)
 
 
-def get_conn():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+def _plain(row: dict) -> dict:
+    """The rest of the app works with ISO date strings."""
+    return {k: v.isoformat() if isinstance(v, date) else str(v) if isinstance(v, UUID) else v
+            for k, v in row.items()}
 
 
-def init_db():
-    with get_conn() as conn:
-        conn.executescript("""
-            CREATE TABLE IF NOT EXISTS classes (
-                id      INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id TEXT NOT NULL DEFAULT '',
-                name    TEXT NOT NULL,
-                color   TEXT NOT NULL DEFAULT '#6366f1'
-            );
-            CREATE TABLE IF NOT EXISTS tasks (
-                id              INTEGER PRIMARY KEY AUTOINCREMENT,
-                class_id        INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
-                title           TEXT NOT NULL,
-                type            TEXT NOT NULL,
-                due_date        TEXT NOT NULL,
-                description     TEXT DEFAULT '',
-                estimated_hours REAL NOT NULL DEFAULT 1.0,
-                hidden          INTEGER NOT NULL DEFAULT 0
-            );
-            CREATE TABLE IF NOT EXISTS settings (
-                key   TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS vacations (
-                id         INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id    TEXT NOT NULL DEFAULT '',
-                label      TEXT NOT NULL DEFAULT '',
-                start_date TEXT NOT NULL,
-                end_date   TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS study_sessions (
-                id      INTEGER PRIMARY KEY AUTOINCREMENT,
-                task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-                date    TEXT NOT NULL,
-                start   INTEGER NOT NULL,
-                hours   REAL NOT NULL,
-                done    INTEGER NOT NULL DEFAULT 0,
-                focus   TEXT NOT NULL DEFAULT '',
-                topics  TEXT NOT NULL DEFAULT '[]'
-            );
-            CREATE TABLE IF NOT EXISTS session_skips (
-                task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-                date    TEXT NOT NULL,
-                PRIMARY KEY (task_id, date)
-            );
-            CREATE TABLE IF NOT EXISTS busy_times (
-                id      INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id TEXT NOT NULL,
-                label   TEXT NOT NULL DEFAULT '',
-                days    TEXT NOT NULL,
-                start   INTEGER NOT NULL,
-                end     INTEGER NOT NULL
-            );
-        """)
-        # Additive migrations for existing tables
-        existing = {
-            table: [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
-            for table in ("classes", "tasks", "vacations")
-        }
-        if "hidden" not in existing["tasks"]:
-            conn.execute("ALTER TABLE tasks ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
-        if "topics" not in existing["tasks"]:
-            conn.execute("ALTER TABLE tasks ADD COLUMN topics TEXT NOT NULL DEFAULT '[]'")
-        if "user_id" not in existing["classes"]:
-            conn.execute("ALTER TABLE classes ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
-        if "user_id" not in existing["vacations"]:
-            conn.execute("ALTER TABLE vacations ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
+def _all(sql: str, params=()) -> list[dict]:
+    with pool.connection() as conn:
+        return [_plain(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def _one(sql: str, params=()) -> dict | None:
+    with pool.connection() as conn:
+        row = conn.execute(sql, params).fetchone()
+    return _plain(row) if row else None
+
+
+def _run(sql: str, params=()):
+    with pool.connection() as conn:
+        conn.execute(sql, params)
 
 
 # ── Classes ──────────────────────────────────────────────────────────────────
 
-def get_classes(user_id: str):
-    with get_conn() as conn:
-        rows = conn.execute("""
-            SELECT c.id, c.name, c.color, COUNT(t.id) as task_count
-            FROM classes c LEFT JOIN tasks t ON t.class_id = c.id
-            WHERE c.user_id = ?
-            GROUP BY c.id
-        """, (user_id,)).fetchall()
-    return [dict(r) for r in rows]
+def get_classes(user_id: str) -> list[dict]:
+    return _all("""
+        SELECT c.id, c.name, c.color, COUNT(t.id) AS task_count
+        FROM classes c LEFT JOIN tasks t ON t.class_id = c.id
+        WHERE c.user_id = %s GROUP BY c.id ORDER BY c.id
+    """, (user_id,))
 
 
-def get_class_count(user_id: str):
-    with get_conn() as conn:
-        return conn.execute(
-            "SELECT COUNT(*) FROM classes WHERE user_id = ?", (user_id,)
-        ).fetchone()[0]
+def get_class_count(user_id: str) -> int:
+    return _one("SELECT COUNT(*) AS n FROM classes WHERE user_id = %s", (user_id,))["n"]
 
 
-def create_class(name: str, color: str, user_id: str) -> int:
-    with get_conn() as conn:
-        cur = conn.execute(
-            "INSERT INTO classes (name, color, user_id) VALUES (?, ?, ?)",
+_INSERT_TASK = """
+    INSERT INTO tasks (class_id, title, type, due_date, description, estimated_hours, topics)
+    VALUES (%(class_id)s, %(title)s, %(type)s, %(due_date)s, %(description)s, %(estimated_hours)s, %(topics)s)
+"""
+
+
+def _task_params(task: dict) -> dict:
+    return {**task, "topics": Jsonb(task.get("topics") or [])}
+
+
+def create_class(name: str, color: str, user_id: str, tasks: list[dict]) -> int:
+    """Save a class and its tasks together, or neither."""
+    with pool.connection() as conn:
+        class_id = conn.execute(
+            "INSERT INTO classes (name, color, user_id) VALUES (%s, %s, %s) RETURNING id",
             (name, color, user_id),
-        )
-        return cur.lastrowid
+        ).fetchone()["id"]
+        conn.cursor().executemany(
+            _INSERT_TASK, [_task_params({**t, "class_id": class_id}) for t in tasks])
+    return class_id
 
 
 def delete_class(class_id: int, user_id: str):
-    with get_conn() as conn:
-        conn.execute(
-            "DELETE FROM classes WHERE id = ? AND user_id = ?", (class_id, user_id)
-        )
+    _run("DELETE FROM classes WHERE id = %s AND user_id = %s", (class_id, user_id))
+
+
+def owns_class(class_id: int, user_id: str) -> bool:
+    return _one("SELECT 1 AS ok FROM classes WHERE id = %s AND user_id = %s", (class_id, user_id)) is not None
 
 
 # ── Tasks ─────────────────────────────────────────────────────────────────────
 
-def _task_params(task: dict) -> dict:
-    return {**task, "topics": json.dumps(task.get("topics") or [])}
-
-
-def _task(row) -> dict:
-    return {**dict(row), "topics": json.loads(row["topics"])}
-
-
-def owns_class(class_id: int, user_id: str) -> bool:
-    with get_conn() as conn:
-        return conn.execute(
-            "SELECT 1 FROM classes WHERE id = ? AND user_id = ?", (class_id, user_id)
-        ).fetchone() is not None
+_OWNED_TASKS = """
+    SELECT t.*, c.name AS class_name, c.color
+    FROM tasks t JOIN classes c ON c.id = t.class_id WHERE c.user_id = %s
+"""
 
 
 def create_task(task: dict) -> int:
-    with get_conn() as conn:
-        cur = conn.execute("""
-            INSERT INTO tasks (class_id, title, type, due_date, description, estimated_hours, topics)
-            VALUES (:class_id, :title, :type, :due_date, :description, :estimated_hours, :topics)
-        """, _task_params(task))
-        return cur.lastrowid
+    return _one(_INSERT_TASK + " RETURNING id", _task_params(task))["id"]
 
 
-def insert_tasks(tasks: list[dict]):
-    with get_conn() as conn:
-        conn.executemany("""
-            INSERT INTO tasks (class_id, title, type, due_date, description, estimated_hours, topics)
-            VALUES (:class_id, :title, :type, :due_date, :description, :estimated_hours, :topics)
-        """, [_task_params(t) for t in tasks])
+def get_tasks(user_id: str, class_id: int | None = None, include_hidden: bool = False) -> list[dict]:
+    sql, params = _OWNED_TASKS, [user_id]
+    if class_id is not None:
+        sql += " AND t.class_id = %s"
+        params.append(class_id)
+    if not include_hidden:
+        sql += " AND NOT t.hidden"
+    return _all(sql + " ORDER BY t.due_date, t.id", params)
 
 
-def get_tasks(user_id: str, class_id: int | None = None, include_hidden: bool = False):
-    with get_conn() as conn:
-        hidden_filter = "" if include_hidden else "AND t.hidden = 0"
-        if class_id:
-            rows = conn.execute(
-                f"SELECT t.*, c.color FROM tasks t JOIN classes c ON c.id = t.class_id WHERE t.class_id = ? AND c.user_id = ? {hidden_filter}",
-                (class_id, user_id),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                f"SELECT t.*, c.color FROM tasks t JOIN classes c ON c.id = t.class_id WHERE c.user_id = ? {hidden_filter} ORDER BY t.due_date",
-                (user_id,),
-            ).fetchall()
-    return [_task(r) for r in rows]
-
-
-def get_tasks_for_sidebar(class_id: int, user_id: str):
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT t.*, c.color FROM tasks t JOIN classes c ON c.id = t.class_id WHERE t.class_id = ? AND c.user_id = ? ORDER BY t.due_date",
-            (class_id, user_id),
-        ).fetchall()
-    return [_task(r) for r in rows]
+def get_task(task_id: int, user_id: str) -> dict | None:
+    return _one(_OWNED_TASKS + " AND t.id = %s", (user_id, task_id))
 
 
 def toggle_task_hidden(task_id: int, user_id: str) -> bool:
-    with get_conn() as conn:
-        owns = conn.execute(
-            "SELECT 1 FROM tasks t JOIN classes c ON c.id = t.class_id WHERE t.id = ? AND c.user_id = ?",
-            (task_id, user_id),
-        ).fetchone()
-        if not owns:
-            return False
-        conn.execute("UPDATE tasks SET hidden = 1 - hidden WHERE id = ?", (task_id,))
-        row = conn.execute("SELECT hidden FROM tasks WHERE id = ?", (task_id,)).fetchone()
-    return bool(row["hidden"])
-
-
-def get_task(task_id: int, user_id: str):
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT t.*, c.name as class_name, c.color FROM tasks t JOIN classes c ON c.id = t.class_id WHERE t.id = ? AND c.user_id = ?",
-            (task_id, user_id),
-        ).fetchone()
-    return _task(row) if row else None
+    row = _one("""
+        UPDATE tasks t SET hidden = NOT t.hidden FROM classes c
+        WHERE c.id = t.class_id AND t.id = %s AND c.user_id = %s RETURNING t.hidden
+    """, (task_id, user_id))
+    return bool(row and row["hidden"])
 
 
 def delete_task(task_id: int, user_id: str):
-    with get_conn() as conn:
-        conn.execute(
-            "DELETE FROM tasks WHERE id = ? AND id IN (SELECT t.id FROM tasks t JOIN classes c ON c.id = t.class_id WHERE c.user_id = ?)",
-            (task_id, user_id),
-        )
+    _run("""
+        DELETE FROM tasks t USING classes c
+        WHERE c.id = t.class_id AND t.id = %s AND c.user_id = %s
+    """, (task_id, user_id))
+
+
+_EDITABLE = ("title", "type", "due_date", "description", "estimated_hours", "topics")
 
 
 def update_task(task_id: int, fields: dict, user_id: str):
-    allowed = {"title", "type", "due_date", "description", "estimated_hours", "topics"}
-    updates = {k: json.dumps(v) if k == "topics" else v for k, v in fields.items() if k in allowed}
+    updates = {k: Jsonb(v) if k == "topics" else v for k, v in fields.items() if k in _EDITABLE}
     if not updates:
         return
-    set_clause = ", ".join(f"{k} = ?" for k in updates)
-    with get_conn() as conn:
-        conn.execute(
-            f"UPDATE tasks SET {set_clause} WHERE id = ? AND id IN (SELECT t.id FROM tasks t JOIN classes c ON c.id = t.class_id WHERE c.user_id = ?)",
-            (*updates.values(), task_id, user_id),
-        )
+    # Column names come from _EDITABLE, never from the request
+    set_clause = ", ".join(f"{k} = %s" for k in updates)
+    _run(f"""
+        UPDATE tasks t SET {set_clause} FROM classes c
+        WHERE c.id = t.class_id AND t.id = %s AND c.user_id = %s
+    """, (*updates.values(), task_id, user_id))
+
+
+# ── Study sessions the student finished or moved ─────────────────────────────
+
+_OWNED_SESSIONS = """
+    SELECT s.id, s.task_id, s.date, s.start_min AS start, s.hours, s.done, s.focus, s.topics
+    FROM study_sessions s JOIN tasks t ON t.id = s.task_id JOIN classes c ON c.id = t.class_id
+    WHERE c.user_id = %s
+"""
+
+
+def get_sessions(user_id: str) -> list[dict]:
+    return _all(_OWNED_SESSIONS + " ORDER BY s.date, s.start_min", (user_id,))
+
+
+def get_session(session_id: int, user_id: str) -> dict | None:
+    return _one(_OWNED_SESSIONS + " AND s.id = %s", (user_id, session_id))
+
+
+def create_session(s: dict) -> int:
+    return _one("""
+        INSERT INTO study_sessions (task_id, date, start_min, hours, done, focus, topics)
+        VALUES (%(task_id)s, %(date)s, %(start)s, %(hours)s, %(done)s, %(focus)s, %(topics)s)
+        RETURNING id
+    """, {**s, "topics": Jsonb(s["topics"])})["id"]
+
+
+def update_session(session_id: int, s: dict):
+    _run("""
+        UPDATE study_sessions SET date = %(date)s, start_min = %(start)s, done = %(done)s,
+            focus = %(focus)s, topics = %(topics)s WHERE id = %(id)s
+    """, {**s, "topics": Jsonb(s["topics"]), "id": session_id})
+
+
+def delete_session(session_id: int):
+    _run("DELETE FROM study_sessions WHERE id = %s", (session_id,))
+
+
+def get_skips(user_id: str) -> set[tuple[int, str]]:
+    rows = _all("""
+        SELECT k.task_id, k.date FROM session_skips k
+        JOIN tasks t ON t.id = k.task_id JOIN classes c ON c.id = t.class_id
+        WHERE c.user_id = %s
+    """, (user_id,))
+    return {(r["task_id"], r["date"]) for r in rows}
+
+
+def set_skip(task_id: int, day: str, skip: bool):
+    _run("INSERT INTO session_skips (task_id, date) VALUES (%s, %s) ON CONFLICT DO NOTHING" if skip
+         else "DELETE FROM session_skips WHERE task_id = %s AND date = %s", (task_id, day))
+
+
+# ── Busy times (weekly) ──────────────────────────────────────────────────────
+
+def get_busy(user_id: str) -> list[dict]:
+    return _all("""
+        SELECT id, label, days, start_min AS start, end_min AS "end"
+        FROM busy_times WHERE user_id = %s ORDER BY start_min, id
+    """, (user_id,))
+
+
+def add_busy(label: str, days: list[int], start: int, end: int, user_id: str) -> int:
+    return _one("""
+        INSERT INTO busy_times (user_id, label, days, start_min, end_min)
+        VALUES (%s, %s, %s, %s, %s) RETURNING id
+    """, (user_id, label, Jsonb(days), start, end))["id"]
+
+
+def delete_busy(busy_id: int, user_id: str):
+    _run("DELETE FROM busy_times WHERE id = %s AND user_id = %s", (busy_id, user_id))
+
+
+# ── Email reminders ──────────────────────────────────────────────────────────
+
+def get_reminder(user_id: str) -> dict | None:
+    return _one("SELECT * FROM reminders WHERE user_id = %s", (user_id,))
+
+
+def is_timezone(name: str) -> bool:
+    return _one("SELECT 1 AS ok FROM pg_timezone_names WHERE name = %s", (name,)) is not None
+
+
+def save_reminder(user_id: str, email: str, timezone: str, hour: int):
+    _run("""
+        INSERT INTO reminders (user_id, email, timezone, hour) VALUES (%s, %s, %s, %s)
+        ON CONFLICT (user_id) DO UPDATE
+        SET email = excluded.email, timezone = excluded.timezone, hour = excluded.hour
+    """, (user_id, email, timezone, hour))
+
+
+def delete_reminder(user_id: str):
+    _run("DELETE FROM reminders WHERE user_id = %s", (user_id,))
+
+
+def unsubscribe(token: str):
+    _run("DELETE FROM reminders WHERE unsubscribe_token = %s", (token,))
+
+
+def claim_due_reminders() -> list[dict]:
+    """Mark today's reminders as sent and return them, so no two runs send the same one."""
+    return _all("""
+        UPDATE reminders SET last_sent = (now() AT TIME ZONE timezone)::date
+        WHERE extract(hour FROM now() AT TIME ZONE timezone) BETWEEN hour AND hour + 2
+          AND last_sent IS DISTINCT FROM (now() AT TIME ZONE timezone)::date
+        RETURNING *
+    """)
+
+
+def release_reminder(user_id: str):
+    _run("UPDATE reminders SET last_sent = NULL WHERE user_id = %s", (user_id,))
+
+
+# ── Whole account ────────────────────────────────────────────────────────────
+
+def stripe_customers(user_id: str) -> list[str]:
+    """The webhook files each customer under 'stripe:<customer id>'."""
+    rows = _all("SELECT user_id FROM settings WHERE key = 'user_id' AND value = %s", (user_id,))
+    return [r["user_id"].removeprefix("stripe:") for r in rows]
+
+
+def delete_account(user_id: str):
+    """Everything we store about someone. Tasks and sessions go with their classes."""
+    with pool.connection() as conn:
+        for table in ("classes", "busy_times", "vacations", "reminders", "settings"):
+            conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
+        conn.execute("DELETE FROM settings WHERE key = 'user_id' AND value = %s", (user_id,))
+
+
+# ── Vacations ─────────────────────────────────────────────────────────────────
+
+def get_vacations(user_id: str) -> list[dict]:
+    return _all("SELECT * FROM vacations WHERE user_id = %s ORDER BY start_date", (user_id,))
+
+
+def add_vacation(label: str, start_date: str, end_date: str, user_id: str) -> int:
+    return _one("""
+        INSERT INTO vacations (label, start_date, end_date, user_id)
+        VALUES (%s, %s, %s, %s) RETURNING id
+    """, (label, start_date, end_date, user_id))["id"]
+
+
+def delete_vacation(vacation_id: int, user_id: str):
+    _run("DELETE FROM vacations WHERE id = %s AND user_id = %s", (vacation_id, user_id))
 
 
 # ── Settings ──────────────────────────────────────────────────────────────────
 
-def get_setting(key: str, user_id: str = "", default: str = "") -> str:
-    full_key = f"{user_id}:{key}" if user_id else key
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT value FROM settings WHERE key = ?", (full_key,)
-        ).fetchone()
+def get_setting(key: str, user_id: str, default: str = "") -> str:
+    row = _one("SELECT value FROM settings WHERE user_id = %s AND key = %s", (user_id, key))
     return row["value"] if row else default
 
 
-def set_setting(key: str, value: str, user_id: str = ""):
-    full_key = f"{user_id}:{key}" if user_id else key
-    with get_conn() as conn:
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (full_key, value)
-        )
+def set_setting(key: str, value: str, user_id: str):
+    _run("""
+        INSERT INTO settings (user_id, key, value) VALUES (%s, %s, %s)
+        ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value
+    """, (user_id, key, value))
 
 
 SCHEDULER_DEFAULTS = {
@@ -255,137 +317,12 @@ SCHEDULER_DEFAULTS = {
 
 
 def get_scheduler_settings(user_id: str) -> dict:
-    prefix = f"{user_id}:sched_"
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT key, value FROM settings WHERE key LIKE ?", (prefix + "%",)
-        ).fetchall()
-    stored = {r["key"][len(prefix):]: r["value"] for r in rows}
-    return {
-        k: float(stored[k]) if k in stored else default
-        for k, default in SCHEDULER_DEFAULTS.items()
-    }
+    rows = _all("SELECT key, value FROM settings WHERE user_id = %s", (user_id,))
+    stored = {r["key"]: r["value"] for r in rows}
+    return {k: float(stored.get(f"sched_{k}", default)) for k, default in SCHEDULER_DEFAULTS.items()}
 
 
 def set_scheduler_settings(updates: dict, user_id: str):
-    prefix = f"{user_id}:sched_"
-    with get_conn() as conn:
-        for k, v in updates.items():
-            if k in SCHEDULER_DEFAULTS:
-                conn.execute(
-                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-                    (prefix + k, str(v)),
-                )
-
-
-# ── Study sessions the student finished or moved ─────────────────────────────
-
-def _session(row) -> dict:
-    return {**dict(row), "done": bool(row["done"]), "topics": json.loads(row["topics"])}
-
-
-_OWNED_SESSIONS = """
-    SELECT s.* FROM study_sessions s
-    JOIN tasks t ON t.id = s.task_id JOIN classes c ON c.id = t.class_id
-    WHERE c.user_id = ?
-"""
-
-
-def get_sessions(user_id: str) -> list[dict]:
-    with get_conn() as conn:
-        rows = conn.execute(f"{_OWNED_SESSIONS} ORDER BY s.date, s.start", (user_id,)).fetchall()
-    return [_session(r) for r in rows]
-
-
-def get_session(session_id: int, user_id: str) -> dict | None:
-    with get_conn() as conn:
-        row = conn.execute(f"{_OWNED_SESSIONS} AND s.id = ?", (user_id, session_id)).fetchone()
-    return _session(row) if row else None
-
-
-def create_session(s: dict) -> int:
-    with get_conn() as conn:
-        return conn.execute("""
-            INSERT INTO study_sessions (task_id, date, start, hours, done, focus, topics)
-            VALUES (:task_id, :date, :start, :hours, :done, :focus, :topics)
-        """, {**s, "topics": json.dumps(s["topics"])}).lastrowid
-
-
-def update_session(session_id: int, s: dict):
-    with get_conn() as conn:
-        conn.execute("""
-            UPDATE study_sessions SET date = :date, start = :start, done = :done,
-                focus = :focus, topics = :topics WHERE id = :id
-        """, {**s, "topics": json.dumps(s["topics"]), "id": session_id})
-
-
-def delete_session(session_id: int):
-    with get_conn() as conn:
-        conn.execute("DELETE FROM study_sessions WHERE id = ?", (session_id,))
-
-
-def get_skips(user_id: str) -> set[tuple[int, str]]:
-    with get_conn() as conn:
-        rows = conn.execute("""
-            SELECT k.task_id, k.date FROM session_skips k
-            JOIN tasks t ON t.id = k.task_id JOIN classes c ON c.id = t.class_id
-            WHERE c.user_id = ?
-        """, (user_id,)).fetchall()
-    return {(r["task_id"], r["date"]) for r in rows}
-
-
-def set_skip(task_id: int, day: str, skip: bool):
-    sql = ("INSERT OR IGNORE INTO session_skips (task_id, date) VALUES (?, ?)" if skip
-           else "DELETE FROM session_skips WHERE task_id = ? AND date = ?")
-    with get_conn() as conn:
-        conn.execute(sql, (task_id, day))
-
-
-# ── Busy times (weekly) ──────────────────────────────────────────────────────
-
-def get_busy(user_id: str) -> list[dict]:
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT id, label, days, start, end FROM busy_times WHERE user_id = ? ORDER BY start",
-            (user_id,),
-        ).fetchall()
-    return [{**dict(r), "days": json.loads(r["days"])} for r in rows]
-
-
-def add_busy(label: str, days: list[int], start: int, end: int, user_id: str) -> int:
-    with get_conn() as conn:
-        return conn.execute(
-            "INSERT INTO busy_times (user_id, label, days, start, end) VALUES (?, ?, ?, ?, ?)",
-            (user_id, label, json.dumps(days), start, end),
-        ).lastrowid
-
-
-def delete_busy(busy_id: int, user_id: str):
-    with get_conn() as conn:
-        conn.execute("DELETE FROM busy_times WHERE id = ? AND user_id = ?", (busy_id, user_id))
-
-
-# ── Vacations ─────────────────────────────────────────────────────────────────
-
-def get_vacations(user_id: str) -> list[dict]:
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT * FROM vacations WHERE user_id = ? ORDER BY start_date", (user_id,)
-        ).fetchall()
-    return [dict(r) for r in rows]
-
-
-def add_vacation(label: str, start_date: str, end_date: str, user_id: str) -> int:
-    with get_conn() as conn:
-        cur = conn.execute(
-            "INSERT INTO vacations (label, start_date, end_date, user_id) VALUES (?, ?, ?, ?)",
-            (label, start_date, end_date, user_id),
-        )
-        return cur.lastrowid
-
-
-def delete_vacation(vacation_id: int, user_id: str):
-    with get_conn() as conn:
-        conn.execute(
-            "DELETE FROM vacations WHERE id = ? AND user_id = ?", (vacation_id, user_id)
-        )
+    for k, v in updates.items():
+        if k in SCHEDULER_DEFAULTS:
+            set_setting(f"sched_{k}", str(v), user_id)

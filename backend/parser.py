@@ -1,16 +1,31 @@
 """
-Syllabus PDF parser.
-Extracts text with pdfplumber, sends to Claude, returns structured task list.
+Syllabus reader.
+Hands Claude the pages of a PDF or photo, so it sees tables the way a student
+does. Plain text scrambles schedules printed side by side: "EXAM 2" picks up the
+next table's week number. Word files and very long PDFs are read as text.
 """
+import base64
+import io
 import json
-from datetime import date
+import os
 import re
-import pdfplumber
+import zipfile
+from datetime import date
+
 import anthropic
+import docx
+import pdfplumber
 
 client = anthropic.Anthropic()
 
+MODEL = os.getenv("SYLLABUS_MODEL", "claude-sonnet-5-6")
 MAX_CHARS = 150_000
+MAX_PAGES_TO_SEE = 30
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_UNZIPPED_BYTES = 60 * 1024 * 1024
+MIN_CHARS = 500  # less than this and a long PDF is a scan
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+FILE_TYPES = (".pdf", ".docx", *IMAGE_TYPES)
 TASK_TYPES = ("exam", "assignment", "project", "reading", "quiz", "other")
 
 SYSTEM_PROMPT = """You are a study planner assistant. Parse the provided college syllabus text and extract every graded item, due date, exam, and major deadline.
@@ -25,7 +40,8 @@ Return ONLY a raw JSON object with this exact shape — no prose, no markdown:
       "due_date": "YYYY-MM-DD or null",
       "description": "Brief context from the syllabus",
       "estimated_hours": <number>,
-      "topics": ["..."]
+      "topics": ["..."],
+      "check": "What the student should double-check, or an empty string"
     }
   ]
 }
@@ -58,38 +74,93 @@ Recurring tasks:
 - Estimated hours per occurrence: same as a single task of that type.
 - Cap at 20 occurrences of any single recurring task to avoid runaway output.
 
+Reading dates correctly:
+- Schedules are often tables, sometimes with two tables side by side. Match each item to the date in its own row and table. Week numbers and chapter numbers are not dates.
+- If a test opens on one day and closes on another, use the closing date and say when it opens in the description.
+- If something is due on several dates or in several parts, create one task for each.
+- For a recurring task, skip the exceptions the syllabus names (exam weeks, holidays, breaks).
+- Schedules contain typos. If a date contradicts the ones around it, use the date that fits the sequence and explain in "check".
+- If two parts of the syllabus give different dates for the same item, use the earlier one and give both in "check".
+
+The "check" field:
+- Use it only when the student needs to confirm something: conflicting dates, a likely typo, or topics you worked out from the schedule because the syllabus doesn't state them.
+- One short, plain sentence, e.g. "The schedule says October 23, but the grading section says October 22."
+- Otherwise return "".
+
 If a date is missing or ambiguous, still include the task with "due_date": null so the student can fill it in. If no year is given, use the year that fits the term and today's date. Output tasks sorted by due_date ascending."""
 
 
-def extract_text(pdf_bytes: bytes) -> str:
-    import io
-    text_parts = []
-    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-        for page in pdf.pages:
-            t = page.extract_text()
-            if t:
-                text_parts.append(t)
-    return "\n\n".join(text_parts)
+def _attachment(kind: str, media_type: str, data: bytes) -> dict:
+    return {"type": kind, "source": {
+        "type": "base64", "media_type": media_type, "data": base64.standard_b64encode(data).decode()}}
 
 
-def parse_syllabus(pdf_bytes: bytes) -> dict:
-    raw_text = extract_text(pdf_bytes)
-    if not raw_text.strip():
-        raise ValueError("No text could be extracted from the PDF.")
-    if len(raw_text) > MAX_CHARS:
-        raise ValueError("That PDF is too long to be a syllabus. Upload just the syllabus pages.")
+def _read_pdf(data: bytes) -> tuple[str, dict | None]:
+    try:
+        with pdfplumber.open(io.BytesIO(data)) as pdf:
+            if len(pdf.pages) <= MAX_PAGES_TO_SEE:
+                return "", _attachment("document", "application/pdf", data)
+            text = "\n\n".join(t for page in pdf.pages if (t := page.extract_text(layout=True)))
+    except Exception:
+        raise ValueError("That PDF couldn't be opened. It may be damaged or password-protected.")
+    if len(text.strip()) < MIN_CHARS:
+        raise ValueError(f"That scan is over {MAX_PAGES_TO_SEE} pages. Upload just the schedule pages.")
+    return text, None
 
-    resp = client.messages.create(
-        model="claude-sonnet-4-6",
-        max_tokens=16000,
-        system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": f"Today is {date.today().isoformat()}.\n\nSyllabus text:\n\n{raw_text}"}],
-    )
 
+def _read_docx(data: bytes) -> str:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            if sum(f.file_size for f in z.infolist()) > MAX_UNZIPPED_BYTES:
+                raise ValueError
+        lines = []
+        # Class schedules are usually tables, so keep them in place among the text
+        for block in docx.Document(io.BytesIO(data)).iter_inner_content():
+            if isinstance(block, docx.table.Table):
+                lines += [" | ".join(dict.fromkeys(c.text.strip() for c in row.cells)) for row in block.rows]
+            else:
+                lines.append(block.text)
+    except Exception:
+        raise ValueError("That Word file couldn't be opened. Try saving it as a PDF.")
+    return "\n".join(lines)
+
+
+def read_file(filename: str, data: bytes) -> tuple[str, dict | None]:
+    """The syllabus text, or the file itself for Claude to look at."""
+    ext = os.path.splitext(filename.lower())[1]
+    if ext == ".pdf":
+        return _read_pdf(data)
+    if ext == ".docx":
+        return _read_docx(data), None
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ValueError("That photo is over 5 MB. Try a screenshot of it instead.")
+    return "", _attachment("image", IMAGE_TYPES[ext], data)
+
+
+def parse_syllabus(filename: str, data: bytes) -> dict:
+    text, attachment = read_file(filename, data)
+    if not attachment and not text.strip():
+        raise ValueError("No text was found in that file.")
+    if len(text) > MAX_CHARS:
+        raise ValueError("That file is too long to be a syllabus. Upload just the syllabus pages.")
+
+    today = f"Today is {date.today().isoformat()}.\n\n"
+    content = ([attachment, {"type": "text", "text": today + "The syllabus is attached."}] if attachment
+               else today + f"Syllabus text:\n\n{text}")
+    try:
+        # Streamed because long answers can outlast a normal request
+        with client.messages.stream(
+            model=MODEL, max_tokens=32000, system=SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": content}],
+        ) as stream:
+            resp = stream.get_final_message()
+    except anthropic.BadRequestError:
+        raise ValueError("That file couldn't be read. Try a clearer copy or a PDF.")
     if resp.stop_reason == "max_tokens":
-        raise ValueError("That syllabus has too many items to read at once. Try splitting the PDF.")
+        raise ValueError("That syllabus has too many items to read at once. Try splitting the file.")
 
-    raw = resp.content[0].text.strip()
+    # The answer can come after a thinking block
+    raw = next((b.text for b in resp.content if b.type == "text"), "").strip()
     if raw.startswith("```"):
         raw = re.sub(r"^```[a-z]*\n?", "", raw)
         raw = re.sub(r"\n?```$", "", raw).strip()
@@ -118,5 +189,6 @@ def _clean(parsed: dict) -> dict:
             "description":     str(t.get("description") or ""),
             "estimated_hours": hours,
             "topics":          [str(x) for x in t.get("topics") or []],
+            "check":           str(t.get("check") or ""),
         })
     return {"class_name": str(parsed.get("class_name") or "New class"), "tasks": tasks}

@@ -1,0 +1,3 @@
+# Public signup form. The function does its own checks.
+[functions.join-waitlist]
+verify_jwt = false

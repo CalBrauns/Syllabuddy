@@ -4,7 +4,7 @@ import { updateTask } from '../api'
 import { parseTopics } from '../time'
 
 // How much of each upcoming test the student has actually covered
-export default function TestProgress({ plan, onRefresh }) {
+export default function TestProgress({ plan, onRefresh, onEditTask }) {
   const today = dayjs().format('YYYY-MM-DD')
   const cutoff = dayjs().add(30, 'day').format('YYYY-MM-DD')
   const tests = plan.tasks.filter(t =>
@@ -12,16 +12,16 @@ export default function TestProgress({ plan, onRefresh }) {
   if (!tests.length) return null
 
   return (
-    <section className="rounded-xl border border-gray-900 px-5 py-4">
-      <h2 className="text-white font-bold text-base mb-3">Coming up</h2>
+    <section className="rounded-xl border border-line bg-surface px-5 py-4">
+      <h2 className="text-fg font-bold text-base mb-3">Coming up</h2>
       <ul className="space-y-4">
-        {tests.map(t => <Test key={t.id} task={t} blocks={plan.blocks.filter(b => b.task_id === t.id)} onRefresh={onRefresh} />)}
+        {tests.map(t => <Test key={t.id} task={t} blocks={plan.blocks.filter(b => b.task_id === t.id)} onRefresh={onRefresh} onEdit={onEditTask} />)}
       </ul>
     </section>
   )
 }
 
-function Test({ task, blocks, onRefresh }) {
+function Test({ task, blocks, onRefresh, onEdit }) {
   const [text, setText] = useState('')
   const done = blocks.filter(b => b.done)
   const topics = task.topics
@@ -41,13 +41,13 @@ function Test({ task, blocks, onRefresh }) {
   return (
     <li>
       <div className="flex items-baseline justify-between gap-3">
-        <p className="text-sm font-medium text-gray-200">{task.title} <span className="text-gray-500 font-normal">{task.class_name}</span></p>
-        <p className="text-xs text-gray-400 shrink-0">{dayjs(task.due_date).format('ddd, MMM D')}</p>
+        <button onClick={() => onEdit(task)} title="Edit" className="text-left text-sm font-medium text-strong hover:underline underline-offset-4">{task.title} <span className="text-muted font-normal">{task.class_name}</span></button>
+        <p className="text-xs text-muted shrink-0">{dayjs(task.due_date).format('ddd, MMM D')}</p>
       </div>
-      <div className="h-1.5 rounded-full bg-gray-900 mt-2 overflow-hidden">
-        <div className="h-full rounded-full bg-green-500" style={{ width: `${pct}%` }} />
+      <div className="h-1.5 rounded-full bg-hover mt-2 overflow-hidden">
+        <div className="h-full rounded-full bg-good" style={{ width: `${pct}%` }} />
       </div>
-      <p className="text-xs text-gray-400 mt-1.5">
+      <p className="text-xs text-muted mt-1.5">
         {topics.length
           ? `${covered.length} of ${topics.length} ${unit}`
           : `${hoursDone} of ${task.estimated_hours} hours done`}
@@ -58,9 +58,9 @@ function Test({ task, blocks, onRefresh }) {
             value={text} onChange={e => setText(e.target.value)}
             aria-label={`What ${task.title} covers`}
             placeholder="What does it cover? Chapter 3, Chapter 4"
-            className="flex-1 min-w-0 bg-black border border-gray-800 rounded-lg px-3 py-1.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-gray-500"
+            className="flex-1 min-w-0 bg-surface border border-line rounded-lg px-3 py-1.5 text-sm text-fg placeholder-faint focus:outline-none focus:border-line-strong"
           />
-          <button disabled={!text.trim()} className="rounded-lg border border-gray-800 px-3 text-sm text-gray-300 hover:border-gray-600 disabled:opacity-40">Save</button>
+          <button disabled={!text.trim()} className="rounded-lg border border-line px-3 text-sm text-strong hover:border-line-strong disabled:opacity-40">Save</button>
         </form>
       )}
     </li>

@@ -72,7 +72,7 @@ function downloadICS(plan) {
   URL.revokeObjectURL(url)
 }
 
-export default function Calendar({ view, onViewChange, currentDate, onNavigate, plan, onRefresh, onToggle, onToggleBlock, onOpenBlock, onMoveBlock }) {
+export default function Calendar({ view, onViewChange, currentDate, onNavigate, plan, onRefresh, onToggle, onToggleBlock, onOpenBlock, onMoveBlock, onEditTask }) {
   const today = dayjs().format('YYYY-MM-DD')
 
   const tasksByDay = {}
@@ -98,24 +98,24 @@ export default function Calendar({ view, onViewChange, currentDate, onNavigate, 
             <>
               <button
                 onClick={() => onNavigate(-1)}
-                className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-500 hover:text-white hover:bg-gray-900 transition text-sm"
+                className="w-8 h-8 flex items-center justify-center rounded-lg text-muted hover:text-fg hover:bg-hover transition text-sm"
               >←</button>
-              <span className="text-sm font-semibold text-white min-w-[170px] text-center">
+              <span className="text-sm font-semibold text-fg min-w-[170px] text-center">
                 {view === 'week'
                   ? `${dayjs(currentDate).format('MMM D')} – ${dayjs(currentDate).add(6, 'day').format('MMM D, YYYY')}`
                   : dayjs(currentDate).format('MMMM YYYY')}
               </span>
               <button
                 onClick={() => onNavigate(1)}
-                className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-500 hover:text-white hover:bg-gray-900 transition text-sm"
+                className="w-8 h-8 flex items-center justify-center rounded-lg text-muted hover:text-fg hover:bg-hover transition text-sm"
               >→</button>
               <button
                 onClick={() => onNavigate(0)}
-                className="ml-1 text-xs text-gray-500 hover:text-white border border-gray-800 hover:border-gray-600 rounded-lg px-3 py-1.5 transition"
+                className="ml-1 text-xs text-muted hover:text-fg bg-surface border border-line hover:border-line-strong rounded-lg px-3 py-1.5 transition"
               >Today</button>
             </>
           ) : (
-            <span className="text-sm font-semibold text-white">Semester Overview</span>
+            <span className="text-sm font-semibold text-fg">Semester Overview</span>
           )}
         </div>
 
@@ -123,7 +123,7 @@ export default function Calendar({ view, onViewChange, currentDate, onNavigate, 
           <button
             onClick={() => downloadICS(plan)}
             title="Export to Google Calendar / ICS"
-            className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-white border border-gray-800 hover:border-gray-600 rounded-lg px-3 py-1.5 transition"
+            className="flex items-center gap-1.5 text-xs text-muted hover:text-fg bg-surface border border-line hover:border-line-strong rounded-lg px-3 py-1.5 transition"
           >
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
@@ -132,15 +132,15 @@ export default function Calendar({ view, onViewChange, currentDate, onNavigate, 
             <span className="hidden sm:inline">Export</span>
           </button>
 
-          <div className="flex rounded-lg border border-gray-800 overflow-hidden">
+          <div className="flex rounded-lg bg-surface border border-line overflow-hidden">
             {['week', 'month', 'semester'].map(v => (
               <button
                 key={v}
                 onClick={() => onViewChange(v)}
                 className={`px-3 py-1.5 text-xs font-medium transition capitalize
                   ${view === v
-                    ? 'bg-white text-black'
-                    : 'text-gray-500 hover:text-white hover:bg-gray-900'}`}
+                    ? 'bg-primary text-on-primary'
+                    : 'text-muted hover:text-fg hover:bg-hover'}`}
               >{v}</button>
             ))}
           </div>
@@ -155,7 +155,7 @@ export default function Calendar({ view, onViewChange, currentDate, onNavigate, 
           plan={plan}
           tasksByDay={tasksByDay}
           blocksByDay={blocksByDay}
-          onDelete={handleDeleteTask}
+          onEditTask={onEditTask}
           onToggle={onToggle}
           onToggleBlock={onToggleBlock}
           onOpenBlock={onOpenBlock}
@@ -190,7 +190,7 @@ function MonthView({ monthStart, today, tasksByDay, blocksByDay, onDelete, onTog
     <div className="flex flex-col gap-1 flex-1">
       <div className="grid grid-cols-7 gap-1">
         {DOW.map(d => (
-          <div key={d} className="text-center text-[12px] font-semibold text-gray-700 uppercase tracking-wider py-1">
+          <div key={d} className="text-center text-[12px] font-semibold text-faint uppercase tracking-wider py-1">
             {d}
           </div>
         ))}
@@ -210,14 +210,14 @@ function MonthView({ monthStart, today, tasksByDay, blocksByDay, onDelete, onTog
               key={i}
               className={`rounded-lg border min-h-[100px] flex flex-col p-1.5 transition
                 ${isToday
-                  ? 'border-white/15 bg-gray-950'
+                  ? 'border-fg/15 bg-raised'
                   : inMonth
-                    ? 'border-gray-900 bg-black'
-                    : 'border-gray-900/50 bg-black/40'}`}
+                    ? 'border-line bg-surface'
+                    : 'border-line/50 bg-surface/60'}`}
             >
               {/* Day number */}
               <div className={`w-5 h-5 flex items-center justify-center rounded-full text-[13px] font-bold mb-1
-                ${isToday ? 'bg-white text-black' : inMonth ? 'text-gray-400' : 'text-gray-800'}`}>
+                ${isToday ? 'bg-primary text-on-primary' : inMonth ? 'text-muted' : 'text-faint'}`}>
                 {day.format('D')}
               </div>
 
@@ -229,7 +229,7 @@ function MonthView({ monthStart, today, tasksByDay, blocksByDay, onDelete, onTog
                   return (
                     <div
                       key={t.id}
-                      className={`group flex items-center gap-1 rounded px-1 py-0.5 hover:bg-gray-900 transition ${done ? 'opacity-50' : ''}`}
+                      className={`group flex items-center gap-1 rounded px-1 py-0.5 hover:bg-hover transition ${done ? 'opacity-50' : ''}`}
                     >
                       <input
                         type="checkbox"
@@ -240,26 +240,26 @@ function MonthView({ monthStart, today, tasksByDay, blocksByDay, onDelete, onTog
                         style={{ accentColor: checkColor }}
                       />
                       <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: t.color }} />
-                      <span className={`text-[12px] truncate flex-1 ${done ? 'line-through text-gray-600' : 'text-gray-400'}`}>{t.title}</span>
+                      <span className={`text-[12px] truncate flex-1 ${done ? 'line-through text-faint' : 'text-muted'}`}>{t.title}</span>
                       <button
                         onClick={e => { e.stopPropagation(); onDelete(t.id) }}
-                        className="opacity-0 group-hover:opacity-100 text-gray-700 hover:text-red-400 transition text-[12px] shrink-0"
+                        className="opacity-0 group-hover:opacity-100 text-faint hover:text-danger transition text-[12px] shrink-0"
                       >✕</button>
                     </div>
                   )
                 })}
                 {tasks.length > 3 && (
-                  <p className="text-[12px] text-gray-700 pl-1">+{tasks.length - 3} more</p>
+                  <p className="text-[12px] text-faint pl-1">+{tasks.length - 3} more</p>
                 )}
               </div>
 
               {/* Study indicator */}
               {totalStudy > 0 && (
-                <div className="flex items-center gap-1 mt-1 pt-1 border-t border-gray-900">
+                <div className="flex items-center gap-1 mt-1 pt-1 border-t border-line">
                   {blocks.slice(0, 4).map((b, i) => (
                     <div key={i} className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: studyUrgencyColor(b.date, b.due_date) }} />
                   ))}
-                  <span className="text-[13px] text-gray-500 ml-0.5">{fmtMins(totalStudy)}</span>
+                  <span className="text-[13px] text-muted ml-0.5">{fmtMins(totalStudy)}</span>
                 </div>
               )}
             </div>

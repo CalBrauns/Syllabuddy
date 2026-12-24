@@ -166,13 +166,14 @@ def _take_slots(slots: list[bool], units: int, preferred: int) -> list[tuple[int
 
 
 def join_topics(topics: list[str]) -> str:
-    """["Chapter 3", "Chapter 4"] -> "Chapters 3–4"; anything else is listed."""
-    nums = [re.fullmatch(r"(?:chapter|ch\.?)\s*(\d+)", t.strip(), re.I) for t in topics]
-    if len(topics) > 1 and all(nums):
-        n = [int(m.group(1)) for m in nums]
-        if n == list(range(n[0], n[0] + len(n))):
-            return f"Chapters {n[0]}–{n[-1]}"
-        return "Chapters " + ", ".join(map(str, n))
+    """["Chapter 3", "Chapter 4"] -> "Chapters 3–4"; ["Module 0", "Module 2"] -> "Modules 0, 2"."""
+    parts = [re.fullmatch(r"([A-Za-z]+)\.?\s*(\d+)", t.strip()) for t in topics]
+    if len(topics) > 1 and all(parts):
+        words = {re.sub(r"^(ch|chap)$", "chapter", p.group(1).lower()) for p in parts}
+        if len(words) == 1:
+            n = [int(p.group(2)) for p in parts]
+            run = n == list(range(n[0], n[0] + len(n)))
+            return f"{words.pop().capitalize()}s " + (f"{n[0]}–{n[-1]}" if run else ", ".join(map(str, n)))
     return ", ".join(topics)
 
 
