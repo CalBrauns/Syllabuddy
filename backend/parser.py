@@ -1,7 +1,8 @@
 """
 Syllabus reader.
-Pulls the text out of a PDF or Word file, or hands Claude the pages themselves
-when they're scans or photos, and returns a structured task list.
+Hands Claude the pages of a PDF or photo, so it sees tables the way a student
+does. Plain text scrambles schedules printed side by side: "EXAM 2" picks up the
+next table's week number. Word files and very long PDFs are read as text.
 """
 import base64
 import io
@@ -19,10 +20,10 @@ client = anthropic.Anthropic()
 
 MODEL = os.getenv("SYLLABUS_MODEL", "claude-sonnet-5-6")
 MAX_CHARS = 150_000
-MAX_SCANNED_PAGES = 30
+MAX_PAGES_TO_SEE = 30
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_UNZIPPED_BYTES = 60 * 1024 * 1024
-MIN_CHARS = 200  # less than this and a PDF is probably a scan
+MIN_CHARS = 500  # less than this and a long PDF is a scan
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 FILE_TYPES = (".pdf", ".docx", *IMAGE_TYPES)
 TASK_TYPES = ("exam", "assignment", "project", "reading", "quiz", "other")
@@ -39,7 +40,8 @@ Return ONLY a raw JSON object with this exact shape — no prose, no markdown:
       "due_date": "YYYY-MM-DD or null",
       "description": "Brief context from the syllabus",
       "estimated_hours": <number>,
-      "topics": ["..."]
+      "topics": ["..."],
+      "check": "What the student should double-check, or an empty string"
     }
   ]
 }
@@ -72,6 +74,19 @@ Recurring tasks:
 - Estimated hours per occurrence: same as a single task of that type.
 - Cap at 20 occurrences of any single recurring task to avoid runaway output.
 
+Reading dates correctly:
+- Schedules are often tables, sometimes with two tables side by side. Match each item to the date in its own row and table. Week numbers and chapter numbers are not dates.
+- If a test opens on one day and closes on another, use the closing date and say when it opens in the description.
+- If something is due on several dates or in several parts, create one task for each.
+- For a recurring task, skip the exceptions the syllabus names (exam weeks, holidays, breaks).
+- Schedules contain typos. If a date contradicts the ones around it, use the date that fits the sequence and explain in "check".
+- If two parts of the syllabus give different dates for the same item, use the earlier one and give both in "check".
+
+The "check" field:
+- Use it only when the student needs to confirm something: conflicting dates, a likely typo, or topics you worked out from the schedule because the syllabus doesn't state them.
+- One short, plain sentence, e.g. "The schedule says October 23, but the grading section says October 22."
+- Otherwise return "".
+
 If a date is missing or ambiguous, still include the task with "due_date": null so the student can fill it in. If no year is given, use the year that fits the term and today's date. Output tasks sorted by due_date ascending."""
 
 
@@ -83,15 +98,14 @@ def _attachment(kind: str, media_type: str, data: bytes) -> dict:
 def _read_pdf(data: bytes) -> tuple[str, dict | None]:
     try:
         with pdfplumber.open(io.BytesIO(data)) as pdf:
-            text = "\n\n".join(t for page in pdf.pages if (t := page.extract_text()))
-            pages = len(pdf.pages)
+            if len(pdf.pages) <= MAX_PAGES_TO_SEE:
+                return "", _attachment("document", "application/pdf", data)
+            text = "\n\n".join(t for page in pdf.pages if (t := page.extract_text(layout=True)))
     except Exception:
         raise ValueError("That PDF couldn't be opened. It may be damaged or password-protected.")
-    if len(text.strip()) >= MIN_CHARS:
-        return text, None
-    if pages > MAX_SCANNED_PAGES:
-        raise ValueError(f"That scan is over {MAX_SCANNED_PAGES} pages. Upload just the schedule pages.")
-    return "", _attachment("document", "application/pdf", data)
+    if len(text.strip()) < MIN_CHARS:
+        raise ValueError(f"That scan is over {MAX_PAGES_TO_SEE} pages. Upload just the schedule pages.")
+    return text, None
 
 
 def _read_docx(data: bytes) -> str:
@@ -175,5 +189,6 @@ def _clean(parsed: dict) -> dict:
             "description":     str(t.get("description") or ""),
             "estimated_hours": hours,
             "topics":          [str(x) for x in t.get("topics") or []],
+            "check":           str(t.get("check") or ""),
         })
     return {"class_name": str(parsed.get("class_name") or "New class"), "tasks": tasks}

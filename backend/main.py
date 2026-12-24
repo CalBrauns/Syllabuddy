@@ -63,7 +63,7 @@ def remove_class(class_id: int, user_id: str = Depends(get_current_user)):
 # ── Upload + Parse ───────────────────────────────────────────────────────────
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
-UPLOADS_PER_DAY = 20
+UPLOADS_PER_DAY = 10
 
 
 def _check_class_limit(user_id: str):

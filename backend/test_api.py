@@ -293,6 +293,10 @@ def test_word_scanned_and_broken_files(monkeypatch):
     Image.new("RGB", (200, 200), "white").save(scan, "PDF")
     assert upload("scan.pdf", scan.getvalue()).status_code == 200
     assert seen[-1]["messages"][0]["content"][0]["type"] == "document"
+    long = io.BytesIO()
+    pages = [Image.new("RGB", (50, 50), "white") for _ in range(31)]
+    pages[0].save(long, "PDF", save_all=True, append_images=pages[1:])
+    assert "over 30 pages" in upload("long.pdf", long.getvalue()).json()["detail"]
     assert upload("photo.JPG", b"x").status_code == 200
     assert seen[-1]["messages"][0]["content"][0]["source"]["media_type"] == "image/jpeg"
     assert upload("bad.pdf", b"not a pdf").status_code == 422

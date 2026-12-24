@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import dayjs from 'dayjs'
 import Modal, { inputCls, labelCls, primaryCls, secondaryCls } from './Modal'
 import { importClass } from '../api'
 import { parseTopics } from '../time'
@@ -11,7 +12,7 @@ export default function ReviewModal({ draft, onClose, onSaved }) {
   const [tasks, setTasks] = useState(() =>
     draft.tasks
       .map((t, i) => ({ ...t, key: i, needsDate: !t.due_date, due_date: t.due_date ?? '', topicsText: t.topics.join(', ') }))
-      .sort((a, b) => b.needsDate - a.needsDate))
+      .sort((a, b) => b.needsDate - a.needsDate || Boolean(b.check) - Boolean(a.check)))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -19,6 +20,9 @@ export default function ReviewModal({ draft, onClose, onSaved }) {
     setTasks(prev => prev.map(t => t.key === key ? { ...t, [field]: value } : t))
 
   const missing = tasks.filter(t => !t.due_date).length
+  const toCheck = tasks.filter(t => t.check).length
+  const dated = tasks.filter(t => t.due_date)
+  const old = dated.length > 0 && dated.every(t => t.due_date < dayjs().format('YYYY-MM-DD'))
   const invalid = !name.trim() || tasks.some(t => !t.title.trim() || !(Number(t.estimated_hours) > 0))
 
   async function save() {
@@ -56,6 +60,16 @@ export default function ReviewModal({ draft, onClose, onSaved }) {
         Compare this with your syllabus and fix anything that's off. Your study plan is built from these dates.
       </p>
 
+      {old && (
+        <p className="text-sm text-yellow-300 border border-yellow-500/30 bg-yellow-500/5 rounded-lg px-3 py-2 mb-4">
+          Every date here has already passed. This may be last term's syllabus.
+        </p>
+      )}
+      {toCheck > 0 && (
+        <p className="text-sm text-yellow-300 border border-yellow-500/30 bg-yellow-500/5 rounded-lg px-3 py-2 mb-4">
+          {toCheck === 1 ? '1 item needs' : `${toCheck} items need`} a closer look. The reason is under each one.
+        </p>
+      )}
       {missing > 0 && (
         <p className="text-sm text-yellow-300 border border-yellow-500/30 bg-yellow-500/5 rounded-lg px-3 py-2 mb-4">
           {missing === 1 ? '1 item has' : `${missing} items have`} no date in the syllabus. Add the date, or remove it for now.
@@ -103,6 +117,7 @@ export default function ReviewModal({ draft, onClose, onSaved }) {
                 className="text-gray-500 hover:text-red-400 transition py-2 text-sm justify-self-end"
               >✕</button>
             </div>
+            {t.check && <p className="text-sm text-yellow-300 mt-2">{t.check}</p>}
             {TOPIC_LABEL[t.type] && (
               <label className="block mt-2">
                 <span className={labelCls}>{TOPIC_LABEL[t.type]}, separated by commas</span>
