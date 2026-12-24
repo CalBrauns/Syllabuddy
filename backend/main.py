@@ -3,7 +3,7 @@ import logging
 import os
 from datetime import date, timedelta
 from hmac import compare_digest
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
@@ -58,6 +58,21 @@ def list_classes(user_id: str = Depends(get_current_user)):
 def remove_class(class_id: int, user_id: str = Depends(get_current_user)):
     db.delete_class(class_id, user_id)
     return {"ok": True}
+
+
+# ── Color theme ──────────────────────────────────────────────────────────────
+
+THEMES = Literal["black", "blue", "green", "lavender"]  # colors are in frontend/src/themes.js
+
+
+class ThemeSave(BaseModel):
+    theme: THEMES
+
+
+@app.put("/settings/theme")
+def save_theme(body: ThemeSave, user_id: str = Depends(get_current_user)):
+    db.set_setting("theme", body.theme, user_id=user_id)
+    return body
 
 
 # ── Upload + Parse ───────────────────────────────────────────────────────────
@@ -226,6 +241,7 @@ def get_limits(user_id: str = Depends(get_current_user)):
         "premium":         premium,
         "max_classes":     _max_classes(user_id),
         "current_classes": db.get_class_count(user_id),
+        "theme":           db.get_setting("theme", user_id=user_id) or None,
     }
 
 

@@ -6,7 +6,7 @@ import { fmtTime, fromInput, toInput } from '../time'
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const PREFERRED = [['Morning', 9 * 60], ['Afternoon', 13 * 60], ['Evening', 18 * 60]]
 
-const timeCls = `${inputCls} [color-scheme:dark]`
+const timeCls = `${inputCls}`
 
 export default function MyWeekModal({ busy, onClose, onChanged }) {
   const [label, setLabel] = useState('')
@@ -47,22 +47,22 @@ export default function MyWeekModal({ busy, onClose, onChanged }) {
 
   return (
     <Modal title="My week" onClose={onClose} footer={<button onClick={onClose} className={primaryCls}>Done</button>}>
-      <p className="text-sm text-gray-400 mb-4">Add classes, work and practice. Study sessions are planned around them.</p>
-      {error && <p role="alert" className="text-sm text-red-400 mb-3">{error}</p>}
+      <p className="text-sm text-muted mb-4">Add classes, work and practice. Study sessions are planned around them.</p>
+      {error && <p role="alert" className="text-sm text-danger mb-3">{error}</p>}
 
       {busy.length > 0 && (
-        <ul className="divide-y divide-gray-800 border-y border-gray-800 mb-5">
+        <ul className="divide-y divide-line border-y border-line mb-5">
           {busy.map(b => (
             <li key={b.id} className="flex items-center justify-between gap-3 py-2.5">
               <div>
-                <p className="text-sm text-gray-200">{b.label}</p>
-                <p className="text-xs text-gray-400">
+                <p className="text-sm text-strong">{b.label}</p>
+                <p className="text-xs text-muted">
                   {b.days.map(d => DAYS[d]).join(', ')}, {fmtTime(b.start)} – {fmtTime(b.end)}
                 </p>
               </div>
               <button
                 onClick={() => run(() => deleteBusy(b.id))} disabled={working}
-                aria-label={`Remove ${b.label}`} className="text-gray-500 hover:text-red-400 p-2"
+                aria-label={`Remove ${b.label}`} className="text-muted hover:text-danger p-2"
               >✕</button>
             </li>
           ))}
@@ -80,7 +80,7 @@ export default function MyWeekModal({ busy, onClose, onChanged }) {
             aria-pressed={days.includes(i)}
             onClick={() => setDays(prev => prev.includes(i) ? prev.filter(x => x !== i) : [...prev, i])}
             className={`flex-1 rounded-lg border py-2 text-xs font-medium transition ${days.includes(i)
-              ? 'bg-white text-black border-white' : 'border-gray-800 text-gray-400 hover:border-gray-600'}`}
+              ? 'bg-primary text-on-primary border-primary' : 'border-line text-muted hover:border-line-strong'}`}
           >{d}</button>
         ))}
       </div>
@@ -95,8 +95,8 @@ export default function MyWeekModal({ busy, onClose, onChanged }) {
       </button>
 
       {hours && (
-        <div className="mt-6 pt-5 border-t border-gray-800">
-          <p className="text-sm font-semibold text-white mb-3">When do you like to study?</p>
+        <div className="mt-6 pt-5 border-t border-line">
+          <p className="text-sm font-semibold text-fg mb-3">When do you like to study?</p>
           <div className="flex gap-1 mb-3">
             {PREFERRED.map(([name, mins]) => (
               <button
@@ -104,7 +104,7 @@ export default function MyWeekModal({ busy, onClose, onChanged }) {
                 aria-pressed={hours.preferred_start === mins}
                 onClick={() => setHour('preferred_start', mins)}
                 className={`flex-1 rounded-lg border py-2 text-sm transition ${hours.preferred_start === mins
-                  ? 'bg-white text-black border-white' : 'border-gray-800 text-gray-400 hover:border-gray-600'}`}
+                  ? 'bg-primary text-on-primary border-primary' : 'border-line text-muted hover:border-line-strong'}`}
               >{name}</button>
             ))}
           </div>

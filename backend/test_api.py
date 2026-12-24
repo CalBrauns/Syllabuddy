@@ -321,3 +321,15 @@ def test_login_tokens(monkeypatch):
     with pytest.raises(auth.HTTPException):
         for _ in range(auth.REQUESTS_PER_MINUTE * 2 + 1):
             auth._limit("greedy")
+
+
+def test_theme_choice_is_saved():
+    import re
+    from pathlib import Path
+    assert client.get("/plan/limits").json()["theme"] is None
+    assert client.put("/settings/theme", json={"theme": "green"}).status_code == 200
+    assert client.get("/plan/limits").json()["theme"] == "green"
+    assert client.put("/settings/theme", json={"theme": "plaid"}).status_code == 422
+    # The app and the server have to agree on which themes exist
+    js = (Path(__file__).parent.parent / "frontend" / "src" / "themes.js").read_text()
+    assert tuple(re.findall(r"^  (\w+): \{$", js, re.M)) == main.THEMES.__args__

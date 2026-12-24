@@ -20,37 +20,37 @@ export default function TodayPanel({ plan, onToggle, onToggleBlock, onOpenBlock 
 
   if (todayBlocks.length === 0 && todayDue.length === 0) {
     return (
-      <div className="rounded-xl border border-gray-900 bg-black px-5 py-4">
-        <p className="text-[10px] text-gray-600 font-semibold uppercase tracking-widest mb-1">
+      <div className="rounded-xl border border-line bg-surface px-5 py-4">
+        <p className="text-[10px] text-faint font-semibold uppercase tracking-widest mb-1">
           {greeting} · {dayjs().format('dddd, MMM D')}
         </p>
-        <p className="text-gray-500 text-sm">Nothing scheduled today — enjoy the break.</p>
+        <p className="text-muted text-sm">Nothing scheduled today — enjoy the break.</p>
       </div>
     )
   }
 
   return (
-    <div className="rounded-xl border border-gray-900 bg-black px-5 py-4">
+    <div className="rounded-xl border border-line bg-surface px-5 py-4">
       {/* Header */}
       <div className="flex items-start justify-between mb-4">
         <div>
-          <p className="text-[10px] text-gray-600 font-semibold uppercase tracking-widest">
+          <p className="text-[10px] text-faint font-semibold uppercase tracking-widest">
             {greeting} · {dayjs().format('dddd, MMM D')}
           </p>
-          <h2 className="text-white font-bold text-base mt-0.5">Today</h2>
+          <h2 className="text-fg font-bold text-base mt-0.5">Today</h2>
         </div>
         {totalHours > 0 && (
           <div className="text-right">
-            <p className="text-xl font-bold text-white">{fmtDuration(totalHours)}</p>
-            <p className="text-[10px] text-gray-600 uppercase tracking-wider">scheduled</p>
+            <p className="text-xl font-bold text-fg">{fmtDuration(totalHours)}</p>
+            <p className="text-[10px] text-faint uppercase tracking-wider">scheduled</p>
           </div>
         )}
       </div>
 
       {/* Due today */}
       {todayDue.length > 0 && (
-        <div className="mb-4 rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2.5">
-          <p className="text-[9px] font-bold text-red-500 uppercase tracking-widest mb-2">Due Today</p>
+        <div className="mb-4 rounded-lg border border-danger/20 bg-danger/5 px-3 py-2.5">
+          <p className="text-[9px] font-bold text-danger uppercase tracking-widest mb-2">Due Today</p>
           <div className="space-y-2">
             {todayDue.map(t => {
               const done = Boolean(t.hidden)
@@ -65,8 +65,8 @@ export default function TodayPanel({ plan, onToggle, onToggleBlock, onOpenBlock 
                     style={{ accentColor: color }}
                   />
                   <div className="w-0.5 h-4 rounded-full shrink-0" style={{ backgroundColor: done ? '#4b5563' : color }} />
-                  <span className={`text-sm font-medium flex-1 truncate ${done ? 'line-through text-gray-600' : 'text-gray-200'}`}>{t.title}</span>
-                  <span className="text-[10px] font-medium shrink-0" style={{ color: done ? '#4b5563' : color }}>
+                  <span className={`text-sm font-medium flex-1 truncate ${done ? 'line-through text-faint' : 'text-strong'}`}>{t.title}</span>
+                  <span className="text-[10px] font-medium shrink-0" style={{ color: `color-mix(in srgb, ${color} 55%, rgb(var(--fg)))` }}>
                     {t.class_name || ''}
                   </span>
                 </div>
