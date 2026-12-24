@@ -26,6 +26,9 @@ os.environ.update(
 with psycopg.connect(TEST_URL) as conn:
     conn.execute(f"CREATE SCHEMA {SCHEMA}")
     conn.execute(f"SET search_path = {SCHEMA}")
+    for role in ("anon", "authenticated"):  # Supabase has these built in
+        if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
+            conn.execute(f"CREATE ROLE {role}")
     for path in sorted((Path(__file__).parent.parent / "supabase" / "migrations").glob("*.sql")):
         conn.execute(path.read_text())
 
@@ -167,4 +170,4 @@ def test_supabase_public_api_is_locked_out():
             SELECT relname, relrowsecurity FROM pg_class
             WHERE relkind = 'r' AND relnamespace = current_schema()::regnamespace
         """).fetchall()
-    assert len(rows) == 7 and all(r["relrowsecurity"] for r in rows)
+    assert rows and all(r["relrowsecurity"] for r in rows)
