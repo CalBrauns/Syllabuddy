@@ -43,8 +43,13 @@ app.add_middleware(
 def _is_premium(user_id: str) -> bool:
     return db.get_setting("premium", user_id=user_id) == "true"
 
+def _in_beta() -> bool:
+    """Set BETA_MODE=true while testing: everyone gets every feature, and nobody is charged."""
+    return os.getenv("BETA_MODE", "").strip().lower() in ("true", "1", "yes")
+
+
 def _max_classes(user_id: str) -> int:
-    return 9999 if _is_premium(user_id) else 1
+    return 9999 if _in_beta() or _is_premium(user_id) else 1
 
 
 # ── Classes ──────────────────────────────────────────────────────────────────
@@ -239,6 +244,7 @@ def get_limits(user_id: str = Depends(get_current_user)):
     premium = _is_premium(user_id)
     return {
         "premium":         premium,
+        "beta":            _in_beta(),
         "max_classes":     _max_classes(user_id),
         "current_classes": db.get_class_count(user_id),
         "theme":           db.get_setting("theme", user_id=user_id) or None,
@@ -394,6 +400,26 @@ def update_scheduler_settings(updates: dict[str, float], user_id: str = Depends(
     return db.get_scheduler_settings(user_id)
 
 
+# ── Feedback ──────────────────────────────────────────────────────────────────
+
+FEEDBACK_PER_DAY = 20
+
+
+class FeedbackSend(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    screen: str = Field(default="", max_length=100)
+
+
+@app.post("/feedback")
+def send_feedback(body: FeedbackSend, user_id: str = Depends(get_current_user)):
+    message = body.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Write something first.")
+    if not db.add_feedback(user_id, message, body.screen, FEEDBACK_PER_DAY):
+        raise HTTPException(status_code=429, detail="That's a lot of feedback for one day. Thank you! Send more tomorrow.")
+    return {"ok": True}
+
+
 # ── Email reminders ──────────────────────────────────────────────────────────
 
 class ReminderSave(BaseModel):
@@ -482,6 +508,7 @@ def export_account(user_id: str = Depends(get_current_user)):
         "time_off":  db.get_vacations(user_id),
         "settings":  db.get_scheduler_settings(user_id),
         "premium":   _is_premium(user_id),
+        "feedback":  db.get_feedback(user_id),
         "reminders": reminder and {k: reminder[k] for k in ("email", "timezone", "hour")},
     }
 
@@ -511,6 +538,8 @@ def delete_account(user_id: str = Depends(get_current_user)):
 
 @app.post("/upgrade/checkout")
 def create_checkout(user_id: str = Depends(get_current_user)):
+    if _in_beta():
+        raise HTTPException(status_code=403, detail="Syllabuddy is free during the beta.")
     if not stripe.api_key:
         raise HTTPException(status_code=500, detail="Stripe is not configured.")
     if not STRIPE_PRICE_ID:

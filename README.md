@@ -30,6 +30,7 @@ Backend:
 | `FRONTEND_URL`, `ALLOWED_ORIGINS` | Where the frontend is hosted, with no slash at the end |
 | `API_URL` | The backend's own public address, for unsubscribe links |
 | `RESEND_API_KEY`, `REMINDER_FROM` | Resend key, and a sender like `Syllabuddy <hello@yourdomain.com>` |
+| `BETA_MODE` | Set to `true` while testing: unlimited classes, no upgrade button, no charges |
 | `CRON_SECRET` | A long random password for the reminder schedule |
 
 Frontend: `VITE_CLERK_PUBLISHABLE_KEY` and `VITE_API_URL` (the backend's address).
@@ -42,7 +43,13 @@ Once the reminder settings above are in place, have your host or a scheduler cal
 
 Each student gets at most one a day, at the hour they picked, and only when there's something to do.
 
+## Beta testing
+
+Set `BETA_MODE` to `true`. Only the database, Claude and Clerk settings, `FRONTEND_URL` and `ALLOWED_ORIGINS` are needed; Stripe and Resend can wait. Feedback lands in the `feedback` table in Supabase. To choose who can join, turn on the allowlist in Clerk.
+
 ## Before launch
+
+- Remove `BETA_MODE`. Students with more than one class keep them, but can't add more without upgrading.
 
 - In Clerk, turn off "Allow users to delete their accounts". Deleting from Syllabuddy also removes their data and cancels billing; Clerk's own button wouldn't.
 - In Stripe, turn on the customer portal so students can cancel.

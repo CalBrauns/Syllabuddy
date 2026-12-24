@@ -254,6 +254,23 @@ def release_reminder(user_id: str):
     _run("UPDATE reminders SET last_sent = NULL WHERE user_id = %s", (user_id,))
 
 
+# ── Feedback ──────────────────────────────────────────────────────────────────
+
+def add_feedback(user_id: str, message: str, screen: str, daily_limit: int) -> bool:
+    """False when this person has already sent the day's limit."""
+    return _one("""
+        INSERT INTO feedback (user_id, message, screen)
+        SELECT %(user)s, %(message)s, %(screen)s
+        WHERE (SELECT count(*) FROM feedback
+               WHERE user_id = %(user)s AND created_at > now() - interval '1 day') < %(limit)s
+        RETURNING id
+    """, {"user": user_id, "message": message, "screen": screen, "limit": daily_limit}) is not None
+
+
+def get_feedback(user_id: str) -> list[dict]:
+    return _all("SELECT message, created_at FROM feedback WHERE user_id = %s ORDER BY id", (user_id,))
+
+
 # ── Whole account ────────────────────────────────────────────────────────────
 
 def stripe_customers(user_id: str) -> list[str]:
@@ -265,7 +282,7 @@ def stripe_customers(user_id: str) -> list[str]:
 def delete_account(user_id: str):
     """Everything we store about someone. Tasks and sessions go with their classes."""
     with pool.connection() as conn:
-        for table in ("classes", "busy_times", "vacations", "reminders", "settings"):
+        for table in ("classes", "busy_times", "vacations", "reminders", "feedback", "settings"):
             conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
         conn.execute("DELETE FROM settings WHERE key = 'user_id' AND value = %s", (user_id,))
 

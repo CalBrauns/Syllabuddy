@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { uploadSyllabus, deleteClass, startCheckout, addVacation, deleteVacation } from '../api'
 
-export default function Sidebar({ classes, limits, visibleClasses, onToggleClass, onRefresh, onAddTask, onMobileClose, vacations, onDraft, onOpenMyWeek, onOpenSettings, onOpenAccount }) {
+export default function Sidebar({ classes, limits, visibleClasses, onToggleClass, onRefresh, onAddTask, onMobileClose, vacations, onDraft, onOpenMyWeek, onOpenSettings, onOpenAccount, onOpenFeedback }) {
   const [dragging, setDragging] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -10,6 +10,7 @@ export default function Sidebar({ classes, limits, visibleClasses, onToggleClass
   const [upgrading, setUpgrading] = useState(false)
   const atLimit = limits && classes.length >= limits.max_classes
   const premium = limits?.premium ?? false
+  const badge = limits?.beta ? 'Beta' : premium ? 'Pro' : ''
 
   async function handleUpgrade() {
     setUpgrading(true)
@@ -56,9 +57,9 @@ export default function Sidebar({ classes, limits, visibleClasses, onToggleClass
             {!collapsed && (
               <div className="flex items-center gap-1.5">
                 <span className="font-semibold text-fg tracking-tight text-sm">Syllabuddy</span>
-                {premium && (
+                {badge && (
                   <span className="text-[9px] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded bg-primary text-on-primary">
-                    Pro
+                    {badge}
                   </span>
                 )}
               </div>
@@ -183,9 +184,13 @@ export default function Sidebar({ classes, limits, visibleClasses, onToggleClass
               </button>
               <button onClick={onOpenAccount} className="w-full text-left rounded-lg border border-line hover:border-line-strong px-3 py-2 text-sm text-strong transition">
                 Account
-                <span className="block text-xs text-muted">Colors, daily email, billing</span>
+                <span className="block text-xs text-muted">{limits?.beta ? 'Colors, daily email, your data' : 'Colors, daily email, billing'}</span>
               </button>
             </div>
+
+            <button onClick={onOpenFeedback} className="text-left text-sm text-muted hover:text-fg underline underline-offset-4 transition">
+              Send feedback
+            </button>
 
             {/* Vacation / Time Off */}
             <VacationSection vacations={vacations} onRefresh={onRefresh} />

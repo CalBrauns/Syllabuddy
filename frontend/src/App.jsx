@@ -10,6 +10,7 @@ import SettingsModal from './components/SettingsModal'
 import ReviewModal from './components/ReviewModal'
 import MyWeekModal from './components/MyWeekModal'
 import SessionModal from './components/SessionModal'
+import FeedbackModal from './components/FeedbackModal'
 import AccountModal from './components/AccountModal'
 import TestProgress from './components/TestProgress'
 import { getClasses, getPlan, getLimits, toggleTask, setSessionDone, moveSession, skipDay, resetSession, saveTheme, setTokenGetter } from './api'
@@ -68,6 +69,7 @@ function AppInner() {
   const [draft, setDraft] = useState(null)
   const [editTask, setEditTask] = useState(null)
   const [showAccount, setShowAccount] = useState(false)
+  const [showFeedback, setShowFeedback] = useState(false)
   const [openBlock, setOpenBlock] = useState(null)
   const [error, setError] = useState('')
   const [theme, setTheme] = useState(savedTheme)
@@ -229,6 +231,7 @@ function AppInner() {
           onMobileClose={() => setMobileMenuOpen(false)}
           onDraft={d => { setDraft(d); setMobileMenuOpen(false) }}
           onOpenMyWeek={() => { setShowMyWeek(true); setMobileMenuOpen(false) }}
+          onOpenFeedback={() => { setShowFeedback(true); setMobileMenuOpen(false) }}
           onOpenAccount={() => { setShowAccount(true); setMobileMenuOpen(false) }}
           onOpenSettings={() => { setShowSettings(true); setMobileMenuOpen(false) }}
         />
@@ -258,6 +261,8 @@ function AppInner() {
       {showSettings && (
         <SettingsModal onClose={() => setShowSettings(false)} onRefresh={refresh} />
       )}
+
+      {showFeedback && <FeedbackModal screen={`${view}, ${window.innerWidth < 768 ? 'phone' : 'computer'}`} onClose={() => setShowFeedback(false)} />}
 
       {showAccount && <AccountModal premium={limits?.premium ?? false} theme={theme} onTheme={chooseTheme} onClose={() => setShowAccount(false)} />}
 

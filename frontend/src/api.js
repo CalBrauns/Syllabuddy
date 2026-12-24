@@ -169,6 +169,8 @@ export async function deleteVacation(id) {
 
 export const updateTask = (id, fields) => send('PATCH', `/tasks/${id}`, fields)
 
+export const sendFeedback = (message, screen) => send('POST', '/feedback', { message, screen })
+
 export const saveTheme = theme => send('PUT', '/settings/theme', { theme })
 
 export const getReminders = () => send('GET', '/reminders')

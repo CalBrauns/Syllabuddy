@@ -333,3 +333,24 @@ def test_theme_choice_is_saved():
     # The app and the server have to agree on which themes exist
     js = (Path(__file__).parent.parent / "frontend" / "src" / "themes.js").read_text()
     assert tuple(re.findall(r"^  (\w+): \{$", js, re.M)) == main.THEMES.__args__
+
+
+def test_beta_mode_lifts_the_class_limit_and_blocks_charges(monkeypatch):
+    import_exam()
+    second = {"class_name": "Chem", "tasks": []}
+    assert client.post("/classes/import", json=second).status_code == 403
+    monkeypatch.setenv("BETA_MODE", "true")
+    assert client.post("/classes/import", json=second).status_code == 200
+    limits = client.get("/plan/limits").json()
+    assert limits["beta"] and not limits["premium"]
+    assert client.post("/upgrade/checkout").status_code == 403
+
+
+def test_feedback_is_saved_limited_and_deleted_with_the_account(configured, monkeypatch):
+    monkeypatch.setattr(main.clerk, "delete_user", lambda u: None)
+    monkeypatch.setattr(main, "FEEDBACK_PER_DAY", 2)
+    send = lambda m: client.post("/feedback", json={"message": m, "screen": "week, phone"}).status_code
+    assert [send(" "), send("Wrong date"), send("Love it"), send("One more")] == [400, 200, 200, 429]
+    assert [f["message"] for f in client.get("/account/export").json()["feedback"]] == ["Wrong date", "Love it"]
+    client.delete("/account")
+    assert client.get("/account/export").json()["feedback"] == []
