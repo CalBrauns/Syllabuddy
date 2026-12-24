@@ -41,6 +41,7 @@ h1 { font-weight: 900; font-size: clamp(3.25rem, 15vw, 6.25rem); line-height: .9
 .join button:hover { background: var(--pen); border-color: var(--pen); }
 .join button:disabled { opacity: .6; cursor: default; }
 .small { font-size: 1rem; margin-top: .625rem; }
+a { color: inherit; text-underline-offset: .15em; }
 .error { font-weight: 600; margin-top: .625rem; }
 .error:empty { display: none; }
 .joined { font-size: 1.5rem; line-height: 1.3; font-weight: 700; margin-top: 1.75rem; max-width: 30rem; overflow-wrap: anywhere; }
@@ -109,7 +110,7 @@ h1 { font-weight: 900; font-size: clamp(3.25rem, 15vw, 6.25rem); line-height: .9
           <label class="trap" aria-hidden="true">Leave this empty<input name="website" tabindex="-1" autocomplete="off"></label>
           <div id="bot-check"></div>
           <p class="error" id="error" role="alert"></p>
-          <p class="small">We'll only use it to email you about Syllabuddy.</p>
+          <p class="small">We'll only use it to email you about Syllabuddy. <a href="privacy.html">Privacy policy</a></p>
         </form>
       </div>
 
