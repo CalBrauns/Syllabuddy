@@ -25,6 +25,7 @@ MAX_CHARS = 150_000
 MAX_PAGES_TO_SEE = 30
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_UNZIPPED_BYTES = 60 * 1024 * 1024
+MAX_TITLE, MAX_TEXT, MAX_TOPICS, MAX_ITEMS = 200, 2000, 60, 300  # longest the app will save
 MIN_CHARS = 500  # less than this and a long PDF is a scan
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 FILE_TYPES = (".pdf", ".docx", *IMAGE_TYPES)
@@ -178,7 +179,7 @@ def parse_syllabus(filename: str, data: bytes) -> dict:
 
 def _clean(parsed: dict) -> dict:
     tasks = []
-    for t in parsed.get("tasks") or []:
+    for t in (parsed.get("tasks") or [])[:MAX_ITEMS]:
         try:
             due = date.fromisoformat(t.get("due_date") or "").isoformat()
         except ValueError:
@@ -188,12 +189,12 @@ def _clean(parsed: dict) -> dict:
         except ValueError:
             hours = 1.0
         tasks.append({
-            "title":           str(t.get("title") or "Untitled"),
+            "title":           str(t.get("title") or "Untitled")[:MAX_TITLE],
             "type":            t.get("type") if t.get("type") in TASK_TYPES else "other",
             "due_date":        due,
-            "description":     str(t.get("description") or ""),
+            "description":     str(t.get("description") or "")[:MAX_TEXT],
             "estimated_hours": hours,
-            "topics":          [str(x) for x in t.get("topics") or []],
+            "topics":          [str(x)[:MAX_TITLE] for x in (t.get("topics") or [])[:MAX_TOPICS]],
             "check":           str(t.get("check") or ""),
         })
-    return {"class_name": str(parsed.get("class_name") or "New class"), "tasks": tasks}
+    return {"class_name": str(parsed.get("class_name") or "New class")[:MAX_TITLE], "tasks": tasks}

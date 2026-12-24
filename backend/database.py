@@ -318,6 +318,20 @@ def set_setting(key: str, value: str, user_id: str):
     """, (user_id, key, value))
 
 
+def count_today(key: str, user_id: str, limit: int) -> bool:
+    """Count one use of something, or return False if today's limit is reached.
+    One statement, so requests sent at the same moment can't slip past."""
+    return _one("""
+        INSERT INTO settings (user_id, key, value) VALUES (%(user)s, %(key)s, %(today)s || ':1')
+        ON CONFLICT (user_id, key) DO UPDATE SET value = %(today)s || ':' ||
+            CASE WHEN split_part(settings.value, ':', 1) = %(today)s
+                 THEN split_part(settings.value, ':', 2)::int + 1 ELSE 1 END
+        WHERE split_part(settings.value, ':', 1) <> %(today)s
+           OR split_part(settings.value, ':', 2)::int < %(limit)s
+        RETURNING 1 AS ok
+    """, {"user": user_id, "key": key, "today": date.today().isoformat(), "limit": limit}) is not None
+
+
 SCHEDULER_DEFAULTS = {
     "daily_cap":         2.0,
     "spread_exam":       7,

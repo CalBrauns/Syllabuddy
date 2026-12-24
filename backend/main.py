@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 import anthropic
 import httpx
 import stripe
@@ -19,10 +19,29 @@ import parser as syllabus_parser
 import scheduler
 import clerk
 import reminders
-from auth import ALLOWED_ORIGINS, get_current_user
+from auth import ALLOWED_ORIGINS, DEV_MODE, get_current_user
+from limits import BodyLimit
 from models import TaskType
 
-Date = date  # for models that have a field named `date`
+# Generous for a real student, small enough that nobody can fill the database or
+# hand the planner centuries of days to work through
+MAX_CLASSES = 30
+MAX_TASKS_PER_CLASS = 300
+MAX_BUSY = MAX_VACATIONS = 60
+
+
+def _sensible(d: date) -> date:
+    if not date(2000, 1, 1) <= d <= date.today() + timedelta(days=3 * 366):
+        raise ValueError("Pick a date within the next three years.")
+    return d
+
+
+Date = Annotated[date, AfterValidator(_sensible)]
+Title = Annotated[str, Field(min_length=1, max_length=syllabus_parser.MAX_TITLE)]
+Label = Annotated[str, Field(max_length=100)]
+Text = Annotated[str, Field(max_length=syllabus_parser.MAX_TEXT)]
+Topics = Annotated[list[Annotated[str, Field(max_length=syllabus_parser.MAX_TITLE)]],
+                   Field(max_length=syllabus_parser.MAX_TOPICS)]
 
 stripe.api_key        = os.getenv("STRIPE_SECRET_KEY", "")
 STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
@@ -31,7 +50,10 @@ FRONTEND_URL          = os.getenv("FRONTEND_URL", "http://localhost:5173")
 
 log = logging.getLogger(__name__)
 
-app = FastAPI(title="Syllabuddy API")
+# The list of endpoints is only published when testing locally
+app = FastAPI(title="Syllabuddy API", openapi_url="/openapi.json" if DEV_MODE else None)
+
+app.add_middleware(BodyLimit)
 
 app.add_middleware(
     CORSMiddleware,
@@ -50,7 +72,7 @@ def _in_beta() -> bool:
 
 
 def _max_classes(user_id: str) -> int:
-    return 9999 if _in_beta() or _is_premium(user_id) else 1
+    return MAX_CLASSES if _in_beta() or _is_premium(user_id) else 1
 
 
 # ── Classes ──────────────────────────────────────────────────────────────────
@@ -85,10 +107,14 @@ def save_theme(body: ThemeSave, user_id: str = Depends(get_current_user)):
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 UPLOADS_PER_DAY = 10
+# Caps the Claude bill even if someone signs up with hundreds of accounts
+ALL_UPLOADS_PER_DAY = int(os.getenv("ALL_UPLOADS_PER_DAY", "200"))
 
 
 def _check_class_limit(user_id: str):
     if db.get_class_count(user_id) >= _max_classes(user_id):
+        if _in_beta() or _is_premium(user_id):
+            raise HTTPException(status_code=403, detail=f"You can have up to {MAX_CLASSES} classes. Delete an old one first.")
         raise HTTPException(
             status_code=403,
             detail="Free plan is limited to 1 class. Upgrade to Syllabuddy Premium for unlimited classes.",
@@ -110,11 +136,11 @@ def upload_syllabus(
         raise HTTPException(status_code=413, detail="That file is over 10 MB.")
 
     # Each upload costs an AI call, and drafts don't count toward the class limit
-    day, _, count = db.get_setting("uploads", user_id=user_id).partition(":")
-    used = int(count) if day == date.today().isoformat() else 0
-    if used >= UPLOADS_PER_DAY:
+    if not db.count_today("uploads", user_id, UPLOADS_PER_DAY):
         raise HTTPException(status_code=429, detail="That's a lot of uploads for one day. Try again tomorrow.")
-    db.set_setting("uploads", f"{date.today().isoformat()}:{used + 1}", user_id=user_id)
+    if not db.count_today("uploads", "everyone", ALL_UPLOADS_PER_DAY):
+        log.error("Daily limit of %s uploads reached for all users", ALL_UPLOADS_PER_DAY)
+        raise HTTPException(status_code=503, detail="Syllabuddy has read all the syllabi it can today. Try again tomorrow.")
 
     try:
         return syllabus_parser.parse_syllabus(name, data)
@@ -126,17 +152,17 @@ def upload_syllabus(
 
 
 class ImportTask(BaseModel):
-    title: str = Field(min_length=1)
+    title: Title
     type: TaskType
-    due_date: date
-    description: str = ""
+    due_date: Date
+    description: Text = ""
     estimated_hours: float = Field(gt=0, le=100)
-    topics: list[str] = []
+    topics: Topics = []
 
 
 class ClassImport(BaseModel):
-    class_name: str = Field(min_length=1)
-    tasks: list[ImportTask]
+    class_name: Title
+    tasks: list[ImportTask] = Field(max_length=MAX_TASKS_PER_CLASS)
 
 
 @app.post("/classes/import")
@@ -155,18 +181,20 @@ class TaskCreate(ImportTask):
 
 
 class TaskEdit(BaseModel):
-    title: str | None = Field(default=None, min_length=1)
+    title: Title | None = None
     type: TaskType | None = None
-    due_date: date | None = None
-    description: str | None = None
+    due_date: Date | None = None
+    description: Text | None = None
     estimated_hours: float | None = Field(default=None, gt=0, le=100)
-    topics: list[str] | None = None
+    topics: Topics | None = None
 
 
 @app.post("/tasks")
 def add_task(task: TaskCreate, user_id: str = Depends(get_current_user)):
     if not db.owns_class(task.class_id, user_id):
         raise HTTPException(status_code=404, detail="Class not found.")
+    if len(db.get_tasks(user_id, task.class_id, include_hidden=True)) >= MAX_TASKS_PER_CLASS:
+        raise HTTPException(status_code=400, detail=f"A class can have up to {MAX_TASKS_PER_CLASS} tasks.")
     task_id = db.create_task(task.model_dump())
     return db.get_task(task_id, user_id)
 
@@ -256,26 +284,26 @@ def get_limits(user_id: str = Depends(get_current_user)):
 
 class SessionSave(BaseModel):
     task_id: int
-    date: date
+    date: Date
     start: int = Field(ge=0, lt=24 * 60)
     hours: float = Field(gt=0, le=24)
     done: bool = False
-    focus: str = ""
-    topics: list[str] = []
-    moved_from: date | None = None
+    focus: Text = ""
+    topics: Topics = []
+    moved_from: Date | None = None
 
 
 class SessionEdit(BaseModel):
     date: Date | None = None
     start: int | None = Field(default=None, ge=0, lt=24 * 60)
     done: bool | None = None
-    focus: str | None = None
-    topics: list[str] | None = None
+    focus: Text | None = None
+    topics: Topics | None = None
 
 
 class SessionSkip(BaseModel):
     task_id: int
-    date: date
+    date: Date
 
 
 def _own_task(task_id: int, user_id: str) -> dict:
@@ -344,8 +372,8 @@ def skip_day(s: SessionSkip, user_id: str = Depends(get_current_user)):
 # ── Busy times ────────────────────────────────────────────────────────────────
 
 class BusyCreate(BaseModel):
-    label: str = ""
-    days: list[Annotated[int, Field(ge=0, le=6)]] = Field(min_length=1)
+    label: Label = ""
+    days: list[Annotated[int, Field(ge=0, le=6)]] = Field(min_length=1, max_length=7)
     start: int = Field(ge=0, lt=24 * 60)
     end: int = Field(gt=0, le=24 * 60)
 
@@ -354,6 +382,8 @@ class BusyCreate(BaseModel):
 def create_busy(b: BusyCreate, user_id: str = Depends(get_current_user)):
     if b.start == b.end:
         raise HTTPException(status_code=400, detail="Start and end times can't match.")
+    if len(db.get_busy(user_id)) >= MAX_BUSY:
+        raise HTTPException(status_code=400, detail="That's too many busy times. Remove one first.")
     return {"id": db.add_busy(b.label, sorted(set(b.days)), b.start, b.end, user_id)}
 
 
@@ -366,9 +396,9 @@ def remove_busy(busy_id: int, user_id: str = Depends(get_current_user)):
 # ── Vacations ─────────────────────────────────────────────────────────────────
 
 class VacationCreate(BaseModel):
-    label: str = ""
-    start_date: date
-    end_date: date
+    label: Label = ""
+    start_date: Date
+    end_date: Date
 
 
 @app.get("/vacations")
@@ -378,6 +408,8 @@ def list_vacations(user_id: str = Depends(get_current_user)):
 
 @app.post("/vacations")
 def create_vacation(v: VacationCreate, user_id: str = Depends(get_current_user)):
+    if len(db.get_vacations(user_id)) >= MAX_VACATIONS:
+        raise HTTPException(status_code=400, detail="That's a lot of time off. Remove one first.")
     vid = db.add_vacation(v.label, v.start_date, v.end_date, user_id)
     return {"id": vid, **v.model_dump()}
 
@@ -390,14 +422,31 @@ def remove_vacation(vacation_id: int, user_id: str = Depends(get_current_user)):
 
 # ── Scheduler Settings ────────────────────────────────────────────────────────
 
+Spread = Annotated[int, Field(ge=1, le=60)]
+Minute = Annotated[int, Field(ge=0, le=24 * 60)]
+
+
+class SchedulerSave(BaseModel):
+    daily_cap: float | None = Field(default=None, gt=0, le=24)
+    spread_exam: Spread | None = None
+    spread_project: Spread | None = None
+    spread_assignment: Spread | None = None
+    spread_quiz: Spread | None = None
+    spread_reading: Spread | None = None
+    spread_other: Spread | None = None
+    study_start: Minute | None = None
+    study_end: Minute | None = None
+    preferred_start: Minute | None = None
+
+
 @app.get("/settings/scheduler")
 def get_scheduler_settings(user_id: str = Depends(get_current_user)):
     return db.get_scheduler_settings(user_id)
 
 
 @app.post("/settings/scheduler")
-def update_scheduler_settings(updates: dict[str, float], user_id: str = Depends(get_current_user)):
-    db.set_scheduler_settings(updates, user_id)
+def update_scheduler_settings(updates: SchedulerSave, user_id: str = Depends(get_current_user)):
+    db.set_scheduler_settings(updates.model_dump(exclude_none=True), user_id)
     return db.get_scheduler_settings(user_id)
 
 

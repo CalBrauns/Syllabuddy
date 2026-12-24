@@ -4,6 +4,7 @@ import json
 import os
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -383,3 +384,40 @@ def test_running_out_of_credit_does_not_blame_the_file(monkeypatch):
 
     assert refuse("Your credit balance is too low to access the Anthropic API.") == 503
     assert refuse("Could not process image") == 422
+
+
+def test_uploads_sent_together_cannot_pass_the_daily_limit(monkeypatch):
+    reads = []
+    monkeypatch.setattr(main.syllabus_parser, "parse_syllabus", lambda *_: reads.append(1) or {"tasks": []})
+    upload = lambda _: client.post("/upload", files={"file": ("a.png", b"x", "image/png")}).status_code
+    with ThreadPoolExecutor(30) as pool:
+        codes = list(pool.map(upload, range(30)))
+    assert len(reads) == codes.count(200) == main.UPLOADS_PER_DAY
+
+
+def test_all_users_together_have_a_daily_upload_limit(monkeypatch):
+    monkeypatch.setattr(main.syllabus_parser, "parse_syllabus", lambda *_: {"tasks": []})
+    monkeypatch.setattr(main, "ALL_UPLOADS_PER_DAY", 0)
+    assert client.post("/upload", files={"file": ("a.png", b"x", "image/png")}).status_code == 503
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/vacations", {"start_date": "0001-01-01", "end_date": "9999-12-31"}),
+    ("/classes/import", {"class_name": "A", "tasks": [
+        {"title": "a", "type": "exam", "due_date": "9999-12-01", "estimated_hours": 1}]}),
+    ("/classes/import", {"class_name": "A" * 201, "tasks": []}),
+    ("/classes/import", {"class_name": "A", "tasks": [
+        {"title": "a", "type": "exam", "due_date": day(5), "estimated_hours": 1}] * 301}),
+    ("/settings/scheduler", {"spread_exam": 1e9}),
+    ("/settings/scheduler", {"daily_cap": -5}),
+])
+def test_unreasonable_values_are_refused(path, body):
+    assert client.post(path, json=body).status_code == 422
+
+
+def test_huge_requests_are_refused():
+    assert client.post("/classes/import", content=b"x" * 2_000_000).status_code == 413
+    chunks = (b"x" * 100_000 for _ in range(20))  # no length given up front
+    headers = {"content-type": "application/json"}
+    assert client.post("/classes/import", content=chunks, headers=headers).status_code == 413
+    assert client.get("/openapi.json").status_code == 404
