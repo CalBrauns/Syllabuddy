@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Syllabuddy: know what to study tonight</title>
+<meta name="description" content="Syllabuddy reads your syllabi and plans your study week around classes and work. Join the waitlist.">
+<meta property="og:title" content="Know what to study tonight">
+<meta property="og:description" content="Syllabuddy reads your syllabi and plans your study week around classes and work.">
+<meta name="theme-color" content="#ffef3e">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%2316151a'/><rect x='6' y='13' width='20' height='8' fill='%23ffef3e'/></svg>">
+<link rel="preload" href="gabarito.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face { font-family: Gabarito; src: url(gabarito.woff2) format("woff2"); font-weight: 400 900; font-display: swap; }
+
+:root {
+  --highlighter: #ffef3e;
+  --ink: #16151a;
+  --pencil: #55525e;
+  --paper: #ffffff;
+  --rule: #dcdae2;
+  --pen: #2a3fd0;
+}
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--highlighter); color: var(--ink); font: 400 1.125rem/1.5 Gabarito, system-ui, sans-serif; }
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--pen); outline-offset: 2px; }
+
+.page { max-width: 72rem; margin: 0 auto; padding: 1.25rem; }
+.name { font-weight: 800; font-size: 1.375rem; }
+
+.hero { display: grid; gap: 2.75rem; padding: 2.5rem 0 3.5rem; }
+h1 { font-weight: 900; font-size: clamp(3.25rem, 15vw, 6.25rem); line-height: .9; letter-spacing: -.03em; text-wrap: balance; }
+.lead { font-size: 1.3125rem; line-height: 1.4; margin-top: 1.25rem; max-width: 30rem; }
+
+.join { margin-top: 1.75rem; max-width: 30rem; }
+.join label { display: block; font-weight: 600; margin-bottom: .375rem; }
+.row { display: flex; flex-direction: column; gap: .5rem; }
+.join input[type=email] { flex: 1; min-width: 0; background: var(--paper); border: 2px solid var(--ink); border-radius: 4px; padding: .75rem .875rem; }
+.join button { background: var(--ink); color: var(--paper); border: 2px solid var(--ink); border-radius: 4px; padding: .75rem 1.25rem; font-weight: 700; cursor: pointer; }
+.join button:hover { background: var(--pen); border-color: var(--pen); }
+.join button:disabled { opacity: .6; cursor: default; }
+.small { font-size: 1rem; margin-top: .625rem; }
+.error { font-weight: 600; margin-top: .625rem; }
+.error:empty { display: none; }
+.joined { font-size: 1.5rem; line-height: 1.3; font-weight: 700; margin-top: 1.75rem; max-width: 30rem; overflow-wrap: anywhere; }
+.trap { position: absolute; left: -9999px; }
+
+/* The sample week, on a sheet of paper */
+.sheet { background: var(--paper); padding: 1.5rem 1.25rem 1.25rem; align-self: start; }
+.from-syllabus { font: 1.1875rem/1.4 "Times New Roman", Tinos, serif; }
+.from-syllabus mark { background: var(--highlighter); color: inherit; padding: .1em .25em; margin-left: -.25em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.sheet h2 { font-size: 1.375rem; line-height: 1.2; font-weight: 800; margin-top: 1.25rem; }
+.sheet h2 + p { color: var(--pencil); font-size: 1rem; margin-top: .25rem; }
+
+.days { list-style: none; padding: 0; margin-top: 1rem; border-top: 2px solid var(--ink); }
+.day { display: grid; grid-template-columns: 3.25rem 1fr; border-bottom: 1px solid var(--rule); padding: .625rem 0; min-height: 3.75rem; }
+.day > b { font-weight: 700; line-height: 1.75rem; }
+.day ul { list-style: none; padding: 0; display: grid; gap: .5rem; }
+.session { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.session strong { display: block; font-weight: 700; line-height: 1.3; }
+.session span, .off { color: var(--pencil); font-size: 1rem; line-height: 1.4; }
+.off { line-height: 1.75rem; }
+.session.missed strong { text-decoration: line-through; color: var(--pencil); font-weight: 500; }
+.session button, .reset { background: none; border: 1.5px solid var(--ink); border-radius: 4px; padding: .375rem .625rem; font-size: 1rem; font-weight: 600; cursor: pointer; white-space: nowrap; min-height: 2.5rem; }
+.session button:hover, .reset:hover { background: var(--ink); color: var(--paper); }
+.exam strong { font-weight: 800; line-height: 1.75rem; }
+.landed { animation: swipe .7s ease-out; background: linear-gradient(var(--highlighter), var(--highlighter)) no-repeat 0 0 / 100% 100%; padding: .375rem .5rem; margin: 0 -.5rem; }
+@keyframes swipe { from { background-size: 0 100%; } to { background-size: 100% 100%; } }
+.verdict { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-top: 1rem; min-height: 4.25rem; }
+.verdict p { font-weight: 600; line-height: 1.35; }
+
+.steps { border-top: 2px solid var(--ink); padding: 2rem 0 3rem; }
+.steps h2 { font-size: 2rem; line-height: 1.1; font-weight: 800; }
+.steps ol { padding: 0; list-style: none; display: grid; gap: 1.5rem; margin-top: 1.5rem; }
+.steps h3 { font-size: 1.3125rem; font-weight: 700; }
+.steps p { max-width: 24rem; }
+
+@media (min-width: 30rem) {
+  .row { flex-direction: row; }
+  .sheet { padding: 2rem 2rem 1.5rem; }
+}
+@media (min-width: 58rem) {
+  .page { padding: 1.75rem 2.5rem; }
+  .hero { grid-template-columns: 1.1fr 1fr; gap: 4rem; padding: 3.5rem 0 4.5rem; }
+  h1 { font-size: clamp(4.5rem, 7.6vw, 6.5rem); }
+  .steps ol { grid-template-columns: repeat(3, 1fr); gap: 2.5rem; }
+}
+@media (prefers-reduced-motion: reduce) { .landed { animation: none; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header><p class="name">Syllabuddy</p></header>
+
+  <main>
+    <div class="hero">
+      <div>
+        <h1>Know what to study tonight.</h1>
+        <p class="lead">Syllabuddy reads your syllabi and plans your week around class and work, so every chapter is covered before the exam.</p>
+
+        <form class="join" id="join" novalidate>
+          <label for="email">Email</label>
+          <div class="row">
+            <input id="email" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" required aria-describedby="error">
+            <button>Join the waitlist</button>
+          </div>
+          <label class="trap" aria-hidden="true">Leave this empty<input name="website" tabindex="-1" autocomplete="off"></label>
+          <p class="error" id="error" role="alert"></p>
+          <p class="small">We'll only use it to email you about Syllabuddy.</p>
+        </form>
+      </div>
+
+      <section class="sheet" aria-labelledby="try">
+        <p class="from-syllabus"><mark>Exam 1, Friday. Covers Chapters 3–5.</mark></p>
+        <h2 id="try">That line becomes this week</h2>
+        <p>Try missing a session.</p>
+        <ul class="days" id="days"></ul>
+        <div class="verdict">
+          <p id="verdict" role="status"></p>
+          <button class="reset" id="reset" hidden>Start over</button>
+        </div>
+      </section>
+    </div>
+
+    <section class="steps">
+      <h2>How it works</h2>
+      <ol>
+        <li><h3>Upload your syllabi</h3><p>Syllabuddy pulls out every exam, paper and reading. You check the dates.</p></li>
+        <li><h3>Mark when you're busy</h3><p>Add class, work and practice. Study sessions go around them.</p></li>
+        <li><h3>Do today's sessions</h3><p>Each one names the chapter and the time. Miss one and it finds a new spot.</p></li>
+      </ol>
+    </section>
+  </main>
+</div>
+
+<script>
+// Both values are meant to be public. The database only lets this page add an
+// email to the waitlist; it can't read the list.
+const SUPABASE_URL = 'https://lkerqiantgkrpswzhpxr.supabase.co'
+const SUPABASE_KEY = 'sb_publishable_vCMg6Ikg_df6UPXmELxTrw_zPKfh1tm'
+
+/* Waitlist form */
+const form = document.getElementById('join')
+const error = document.getElementById('error')
+
+form.addEventListener('submit', async e => {
+  e.preventDefault()
+  const button = form.querySelector('button')
+  const email = form.email.value.trim().toLowerCase()
+  error.textContent = ''
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    error.textContent = 'Enter an email address like name@school.edu.'
+    form.email.focus()
+    return
+  }
+
+  button.disabled = true
+  button.textContent = 'Joining…'
+  try {
+    if (!form.website.value) {
+      // Links can end in ?from=tiktok or ?from=flyer to show what's working
+      const source = (new URLSearchParams(location.search).get('from') || '').slice(0, 40)
+      const r = await fetch(`${SUPABASE_URL}/rest/v1/waitlist`, {
+        method: 'POST',
+        headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify({ email, source }),
+      })
+      // 409 means this email is already on the list, which is fine
+      if (!r.ok && r.status !== 409) throw new Error(r.status)
+    }
+    const done = document.createElement('p')
+    done.className = 'joined'
+    done.tabIndex = -1
+    done.textContent = `You're on the waitlist. We'll email ${email} when Syllabuddy opens.`
+    form.replaceWith(done)
+    done.focus()
+  } catch {
+    error.textContent = "That didn't go through. Check your connection and try again."
+    button.disabled = false
+    button.textContent = 'Join the waitlist'
+  }
+})
+
+/* Sample week */
+const DAYS = [
+  { name: 'Sat', start: 11 * 60 }, { name: 'Sun', start: 14 * 60 }, { name: 'Mon', off: 'Work until 10 PM' },
+  { name: 'Tue', start: 19 * 60 }, { name: 'Wed', start: 16 * 60 }, { name: 'Thu', start: 19 * 60 },
+]
+const FULL = { Sat: 'Saturday', Sun: 'Sunday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday' }
+const DAY_LIMIT = 120
+const START = [
+  { task: 'Read chapter 3', mins: 45, day: 0 }, { task: 'Read chapter 4', mins: 45, day: 1 },
+  { task: 'Read chapter 5', mins: 45, day: 3 }, { task: 'Practice problems', mins: 45, day: 4 },
+  { task: 'Review chapters 3–5', mins: 30, day: 5, last: true },
+]
+let sessions, ghosts, landed
+
+const time = m => `${(Math.floor(m / 60) + 11) % 12 + 1}:${String(m % 60).padStart(2, '0')} PM`.replace('11:00 PM', '11:00 AM')
+const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text ?? '', className: cls ?? '' })
+const load = d => sessions.filter(s => s.day === d).reduce((n, s) => n + s.mins, 0)
+
+function miss(session) {
+  const from = session.day
+  const to = DAYS.map((_, d) => d).find(d => d > from && !DAYS[d].off && load(d) + session.mins <= DAY_LIMIT)
+  ghosts.push({ task: session.task, day: from })
+  if (to === undefined) {
+    sessions = sessions.filter(s => s !== session)
+    landed = null
+    render(`${session.task} no longer fits before Friday. Syllabuddy warns you as soon as that happens.`)
+  } else {
+    session.day = to
+    landed = session
+    render(`${session.task} moved to ${FULL[DAYS[to].name]}. You're still set for Friday.`)
+  }
+  document.getElementById('reset').focus({ preventScroll: true })
+}
+
+function render(message) {
+  const list = document.getElementById('days')
+  list.replaceChildren(...DAYS.map((day, d) => {
+    const row = el('li', '', 'day')
+    row.append(el('b', day.name))
+    const items = el('ul')
+    for (const g of ghosts.filter(g => g.day === d)) {
+      const li = el('li', '', 'session missed')
+      li.append(el('strong', g.task), el('span', 'Missed'))
+      items.append(li)
+    }
+    let at = day.start
+    // Chapters stay in order, and the review stays last
+    for (const s of START.map(x => sessions.find(s => s.task === x.task)).filter(s => s && s.day === d)) {
+      const li = el('li', '', s === landed ? 'session landed' : 'session')
+      const what = el('div')
+      what.append(el('strong', s.task), el('span', `${time(at)}, ${s.mins} min`))
+      li.append(what)
+      if (!s.last) {
+        const b = el('button', 'Missed it')
+        b.setAttribute('aria-label', `Missed ${s.task}`)
+        b.onclick = () => miss(s)
+        li.append(b)
+      }
+      at += s.mins
+      items.append(li)
+    }
+    row.append(items.children.length ? items : el('p', day.off ?? 'Free', 'off'))
+    return row
+  }))
+  const exam = el('li', '', 'day exam')
+  exam.append(el('b', 'Fri'), el('strong', 'Exam 1'))
+  list.append(exam)
+  document.getElementById('verdict').textContent = message
+  document.getElementById('reset').hidden = !ghosts.length
+}
+
+function reset() {
+  sessions = START.map(s => ({ ...s }))
+  ghosts = []
+  landed = null
+  render('Everything is covered before Friday.')
+}
+document.getElementById('reset').onclick = reset
+reset()
+</script>
+</body>
+</html>
