@@ -4,7 +4,7 @@ import { updateTask } from '../api'
 import { parseTopics } from '../time'
 
 // How much of each upcoming test the student has actually covered
-export default function TestProgress({ plan, onRefresh }) {
+export default function TestProgress({ plan, onRefresh, onEditTask }) {
   const today = dayjs().format('YYYY-MM-DD')
   const cutoff = dayjs().add(30, 'day').format('YYYY-MM-DD')
   const tests = plan.tasks.filter(t =>
@@ -15,13 +15,13 @@ export default function TestProgress({ plan, onRefresh }) {
     <section className="rounded-xl border border-gray-900 px-5 py-4">
       <h2 className="text-white font-bold text-base mb-3">Coming up</h2>
       <ul className="space-y-4">
-        {tests.map(t => <Test key={t.id} task={t} blocks={plan.blocks.filter(b => b.task_id === t.id)} onRefresh={onRefresh} />)}
+        {tests.map(t => <Test key={t.id} task={t} blocks={plan.blocks.filter(b => b.task_id === t.id)} onRefresh={onRefresh} onEdit={onEditTask} />)}
       </ul>
     </section>
   )
 }
 
-function Test({ task, blocks, onRefresh }) {
+function Test({ task, blocks, onRefresh, onEdit }) {
   const [text, setText] = useState('')
   const done = blocks.filter(b => b.done)
   const topics = task.topics
@@ -41,7 +41,7 @@ function Test({ task, blocks, onRefresh }) {
   return (
     <li>
       <div className="flex items-baseline justify-between gap-3">
-        <p className="text-sm font-medium text-gray-200">{task.title} <span className="text-gray-500 font-normal">{task.class_name}</span></p>
+        <button onClick={() => onEdit(task)} title="Edit" className="text-left text-sm font-medium text-gray-200 hover:underline underline-offset-4">{task.title} <span className="text-gray-500 font-normal">{task.class_name}</span></button>
         <p className="text-xs text-gray-400 shrink-0">{dayjs(task.due_date).format('ddd, MMM D')}</p>
       </div>
       <div className="h-1.5 rounded-full bg-gray-900 mt-2 overflow-hidden">

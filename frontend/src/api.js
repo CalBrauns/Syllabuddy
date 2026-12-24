@@ -39,12 +39,11 @@ export async function uploadSyllabus(file) {
   return r.json()
 }
 
-export async function getPlan(weekStart) {
+export async function getPlan() {
   const params = new URLSearchParams({
     today: dayjs().format('YYYY-MM-DD'),
     now: dayjs().hour() * 60 + dayjs().minute(),
   })
-  if (weekStart) params.set('week_start', weekStart)
   const r = await fetch(`${BASE}/plan?${params}`, { headers: await authHeaders() })
   return r.json()
 }
@@ -168,11 +167,17 @@ export async function deleteVacation(id) {
   await fetch(`${BASE}/vacations/${id}`, { method: 'DELETE', headers: await authHeaders() })
 }
 
-export async function updateTask(id, fields) {
-  const r = await fetch(`${BASE}/tasks/${id}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
-    body: JSON.stringify(fields),
-  })
-  return r.json()
+export const updateTask = (id, fields) => send('PATCH', `/tasks/${id}`, fields)
+
+export const getReminders = () => send('GET', '/reminders')
+export const saveReminders = hour =>
+  send('PUT', '/reminders', { hour, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+export const stopReminders = () => send('DELETE', '/reminders')
+
+export const exportAccount = () => send('GET', '/account/export')
+export const deleteAccount = () => send('DELETE', '/account')
+
+export async function openBilling() {
+  const { url } = await send('POST', '/billing/portal')
+  window.location.href = url
 }

@@ -1,6 +1,7 @@
 """Postgres storage (Supabase). The schema lives in supabase/migrations."""
 import os
 from datetime import date
+from uuid import UUID
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -23,7 +24,8 @@ pool = ConnectionPool(
 
 def _plain(row: dict) -> dict:
     """The rest of the app works with ISO date strings."""
-    return {k: v.isoformat() if isinstance(v, date) else v for k, v in row.items()}
+    return {k: v.isoformat() if isinstance(v, date) else str(v) if isinstance(v, UUID) else v
+            for k, v in row.items()}
 
 
 def _all(sql: str, params=()) -> list[dict]:
@@ -210,6 +212,62 @@ def add_busy(label: str, days: list[int], start: int, end: int, user_id: str) ->
 
 def delete_busy(busy_id: int, user_id: str):
     _run("DELETE FROM busy_times WHERE id = %s AND user_id = %s", (busy_id, user_id))
+
+
+# ── Email reminders ──────────────────────────────────────────────────────────
+
+def get_reminder(user_id: str) -> dict | None:
+    return _one("SELECT * FROM reminders WHERE user_id = %s", (user_id,))
+
+
+def is_timezone(name: str) -> bool:
+    return _one("SELECT 1 AS ok FROM pg_timezone_names WHERE name = %s", (name,)) is not None
+
+
+def save_reminder(user_id: str, email: str, timezone: str, hour: int):
+    _run("""
+        INSERT INTO reminders (user_id, email, timezone, hour) VALUES (%s, %s, %s, %s)
+        ON CONFLICT (user_id) DO UPDATE
+        SET email = excluded.email, timezone = excluded.timezone, hour = excluded.hour
+    """, (user_id, email, timezone, hour))
+
+
+def delete_reminder(user_id: str):
+    _run("DELETE FROM reminders WHERE user_id = %s", (user_id,))
+
+
+def unsubscribe(token: str):
+    _run("DELETE FROM reminders WHERE unsubscribe_token = %s", (token,))
+
+
+def claim_due_reminders() -> list[dict]:
+    """Mark today's reminders as sent and return them, so no two runs send the same one."""
+    return _all("""
+        UPDATE reminders SET last_sent = (now() AT TIME ZONE timezone)::date
+        WHERE extract(hour FROM now() AT TIME ZONE timezone) BETWEEN hour AND hour + 2
+          AND last_sent IS DISTINCT FROM (now() AT TIME ZONE timezone)::date
+        RETURNING *
+    """)
+
+
+def release_reminder(user_id: str):
+    _run("UPDATE reminders SET last_sent = NULL WHERE user_id = %s", (user_id,))
+
+
+# ── Whole account ────────────────────────────────────────────────────────────
+
+def stripe_customers(user_id: str) -> list[str]:
+    """The webhook files each customer under 'stripe:<customer id>'."""
+    rows = _all("SELECT user_id FROM settings WHERE key = 'user_id' AND value = %s", (user_id,))
+    return [r["user_id"].removeprefix("stripe:") for r in rows]
+
+
+def delete_account(user_id: str):
+    """Everything we store about someone. Tasks and sessions go with their classes."""
+    with pool.connection() as conn:
+        for table in ("classes", "busy_times", "vacations", "reminders", "settings"):
+            conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
+        conn.execute("DELETE FROM settings WHERE key = 'user_id' AND value = %s", (user_id,))
 
 
 # ── Vacations ─────────────────────────────────────────────────────────────────

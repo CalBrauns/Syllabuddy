@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { createTask } from '../api'
+import { createTask, deleteTask, updateTask } from '../api'
 import { parseTopics } from '../time'
 
 const TASK_TYPES = ['assignment', 'exam', 'project', 'quiz', 'reading', 'other']
@@ -13,15 +13,16 @@ const TYPE_COLORS = {
   other:      '#6b7280',
 }
 
-export default function AddTaskModal({ classes, onClose, onRefresh }) {
+// Adds a task, or edits `task` when one is given
+export default function AddTaskModal({ classes, task, onClose, onRefresh }) {
   const [fields, setFields] = useState({
-    class_id: classes[0]?.id ?? '',
-    title: '',
-    type: 'assignment',
-    due_date: '',
-    estimated_hours: 1.0,
-    description: '',
-    topics: '',
+    class_id: task?.class_id ?? classes[0]?.id ?? '',
+    title: task?.title ?? '',
+    type: task?.type ?? 'assignment',
+    due_date: task?.due_date ?? '',
+    estimated_hours: task?.estimated_hours ?? 1.0,
+    description: task?.description ?? '',
+    topics: task?.topics.join(', ') ?? '',
   })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -41,12 +42,13 @@ export default function AddTaskModal({ classes, onClose, onRefresh }) {
     setLoading(true)
     setError('')
     try {
-      await createTask({
+      const values = {
         ...fields,
         class_id: Number(fields.class_id),
         estimated_hours: Number(fields.estimated_hours),
         topics: hasTopics ? parseTopics(fields.topics) : [],
-      })
+      }
+      await (task ? updateTask(task.id, values) : createTask(values))
       onRefresh()
       onClose()
     } catch (e) {
@@ -70,13 +72,13 @@ export default function AddTaskModal({ classes, onClose, onRefresh }) {
       >
         <div className="flex items-center gap-2 mb-5">
           <div className="w-1 h-5 rounded-full" style={{ backgroundColor: accentColor }} />
-          <h2 className="text-white font-bold text-base">Add Task</h2>
+          <h2 className="text-white font-bold text-base">{task ? 'Edit task' : 'Add task'}</h2>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
             <label className="text-[10px] text-gray-600 font-semibold uppercase tracking-widest block mb-1">Class</label>
-            <select value={fields.class_id} onChange={e => set('class_id', e.target.value)} className={inputCls}>
+            <select value={fields.class_id} disabled={Boolean(task)} onChange={e => set('class_id', e.target.value)} className={inputCls}>
               {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </div>
@@ -109,7 +111,7 @@ export default function AddTaskModal({ classes, onClose, onRefresh }) {
             <label className="text-[10px] text-gray-600 font-semibold uppercase tracking-widest block mb-1">Estimated Hours</label>
             <input
               type="number"
-              min="0.5" max="40" step="0.5"
+              min="0.25" max="100" step="0.25"
               value={fields.estimated_hours}
               onChange={e => set('estimated_hours', e.target.value)}
               className={inputCls}
@@ -157,8 +159,16 @@ export default function AddTaskModal({ classes, onClose, onRefresh }) {
               disabled={loading}
               className="flex-1 rounded-lg text-black text-sm font-bold py-2 transition disabled:opacity-50"
               style={{ backgroundColor: loading ? '#4b5563' : accentColor }}
-            >{loading ? 'Adding…' : 'Add Task'}</button>
+            >{loading ? 'Saving…' : task ? 'Save changes' : 'Add task'}</button>
           </div>
+          {task && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={async () => { await deleteTask(task.id); onRefresh(); onClose() }}
+              className="w-full pt-2 text-sm text-red-400 hover:text-red-300 underline underline-offset-4"
+            >Delete this task</button>
+          )}
         </form>
       </div>
     </div>

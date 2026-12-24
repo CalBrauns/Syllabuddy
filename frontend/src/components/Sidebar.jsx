@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { uploadSyllabus, deleteClass, startCheckout, addVacation, deleteVacation } from '../api'
 
-export default function Sidebar({ classes, limits, visibleClasses, onToggleClass, onRefresh, onAddTask, onMobileClose, vacations, onDraft, onOpenMyWeek, onOpenSettings }) {
+export default function Sidebar({ classes, limits, visibleClasses, onToggleClass, onRefresh, onAddTask, onMobileClose, vacations, onDraft, onOpenMyWeek, onOpenSettings, onOpenAccount }) {
   const [dragging, setDragging] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -17,8 +17,9 @@ export default function Sidebar({ classes, limits, visibleClasses, onToggleClass
   }
 
   async function handleFile(file) {
-    if (!file || !file.name.toLowerCase().endsWith('.pdf')) {
-      setError('Please upload a PDF file.')
+    if (!file) return
+    if (!/\.(pdf|docx|png|jpe?g|webp)$/i.test(file.name)) {
+      setError('Upload a PDF, Word file (.docx) or photo.')
       return
     }
     setError('')
@@ -151,7 +152,7 @@ export default function Sidebar({ classes, limits, visibleClasses, onToggleClass
                   className={`flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-4 cursor-pointer transition
                     ${dragging ? 'border-white/30 bg-white/5' : 'border-gray-800 hover:border-gray-700'}`}
                 >
-                  <input type="file" accept=".pdf" className="hidden" onChange={e => { handleFile(e.target.files[0]); e.target.value = '' }} />
+                  <input type="file" accept=".pdf,.docx,.png,.jpg,.jpeg,.webp" className="hidden" onChange={e => { handleFile(e.target.files[0]); e.target.value = '' }} />
                   {loading ? (
                     <div className="flex flex-col items-center gap-2">
                       <div className="w-4 h-4 border border-gray-700 border-t-white rounded-full animate-spin" />
@@ -163,7 +164,7 @@ export default function Sidebar({ classes, limits, visibleClasses, onToggleClass
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
                           d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
                       </svg>
-                      <p className="text-[10px] text-gray-600 text-center">Drop PDF or <span className="text-gray-400">browse</span></p>
+                      <p className="text-[10px] text-gray-600 text-center">Drop a PDF, Word file or photo, or <span className="text-gray-400">browse</span></p>
                     </>
                   )}
                 </label>
@@ -179,6 +180,10 @@ export default function Sidebar({ classes, limits, visibleClasses, onToggleClass
               </button>
               <button onClick={onOpenSettings} className="md:hidden w-full text-left rounded-lg border border-gray-800 px-3 py-2 text-sm text-gray-200">
                 Study settings
+              </button>
+              <button onClick={onOpenAccount} className="w-full text-left rounded-lg border border-gray-800 hover:border-gray-600 px-3 py-2 text-sm text-gray-200 transition">
+                Account
+                <span className="block text-xs text-gray-500">Daily email, billing, your data</span>
               </button>
             </div>
 

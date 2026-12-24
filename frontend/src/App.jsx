@@ -10,6 +10,7 @@ import SettingsModal from './components/SettingsModal'
 import ReviewModal from './components/ReviewModal'
 import MyWeekModal from './components/MyWeekModal'
 import SessionModal from './components/SessionModal'
+import AccountModal from './components/AccountModal'
 import TestProgress from './components/TestProgress'
 import { getClasses, getPlan, getLimits, toggleTask, setSessionDone, moveSession, skipDay, resetSession, setTokenGetter } from './api'
 import { blockKey } from './time'
@@ -64,6 +65,8 @@ function AppInner() {
   const [showSettings, setShowSettings] = useState(false)
   const [showMyWeek, setShowMyWeek] = useState(false)
   const [draft, setDraft] = useState(null)
+  const [editTask, setEditTask] = useState(null)
+  const [showAccount, setShowAccount] = useState(false)
   const [openBlock, setOpenBlock] = useState(null)
   const [error, setError] = useState('')
 
@@ -214,6 +217,7 @@ function AppInner() {
           onMobileClose={() => setMobileMenuOpen(false)}
           onDraft={d => { setDraft(d); setMobileMenuOpen(false) }}
           onOpenMyWeek={() => { setShowMyWeek(true); setMobileMenuOpen(false) }}
+          onOpenAccount={() => { setShowAccount(true); setMobileMenuOpen(false) }}
           onOpenSettings={() => { setShowSettings(true); setMobileMenuOpen(false) }}
         />
       </div>
@@ -243,10 +247,13 @@ function AppInner() {
         <SettingsModal onClose={() => setShowSettings(false)} onRefresh={refresh} />
       )}
 
-      {showAddTask && (
+      {showAccount && <AccountModal premium={limits?.premium ?? false} onClose={() => setShowAccount(false)} />}
+
+      {(showAddTask || editTask) && (
         <AddTaskModal
           classes={classes}
-          onClose={() => setShowAddTask(false)}
+          task={editTask}
+          onClose={() => { setShowAddTask(false); setEditTask(null) }}
           onRefresh={refresh}
         />
       )}
@@ -292,7 +299,7 @@ function AppInner() {
           </div>
         )}
 
-        {filteredPlan && <TestProgress plan={filteredPlan} onRefresh={() => refresh({ quiet: true })} />}
+        {filteredPlan && <TestProgress plan={filteredPlan} onRefresh={() => refresh({ quiet: true })} onEditTask={setEditTask} />}
 
         {filteredPlan && <StatsBar plan={filteredPlan} currentDate={currentDate} view={view} />}
 
@@ -311,6 +318,7 @@ function AppInner() {
             onToggle={handleToggle}
             onToggleBlock={handleToggleBlock}
             onOpenBlock={setOpenBlock}
+            onEditTask={setEditTask}
             onMoveBlock={(...args) => change(() => moveSession(...args)).catch(e => setError(e.message))}
           />
         )}

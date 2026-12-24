@@ -1,16 +1,24 @@
 import json
+import logging
 import os
 from datetime import date, timedelta
+from hmac import compare_digest
 from typing import Annotated
+from uuid import UUID
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
+import anthropic
+import httpx
 import stripe
 
 import database as db
 import parser as syllabus_parser
 import scheduler
-from auth import get_current_user
+import clerk
+import reminders
+from auth import ALLOWED_ORIGINS, get_current_user
 from models import TaskType
 
 Date = date  # for models that have a field named `date`
@@ -20,13 +28,13 @@ STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
 STRIPE_PRICE_ID       = os.getenv("STRIPE_PRICE_ID", "")
 FRONTEND_URL          = os.getenv("FRONTEND_URL", "http://localhost:5173")
 
-app = FastAPI(title="Syllabuddy API")
+log = logging.getLogger(__name__)
 
-_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
+app = FastAPI(title="Syllabuddy API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[o.strip() for o in _origins],
+    allow_origins=ALLOWED_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -54,7 +62,7 @@ def remove_class(class_id: int, user_id: str = Depends(get_current_user)):
 
 # ── Upload + Parse ───────────────────────────────────────────────────────────
 
-MAX_PDF_BYTES = 10 * 1024 * 1024
+MAX_FILE_BYTES = 10 * 1024 * 1024
 UPLOADS_PER_DAY = 20
 
 
@@ -73,10 +81,11 @@ def upload_syllabus(
 ):
     """Read a syllabus and return a draft. Nothing is saved until /classes/import."""
     _check_class_limit(user_id)
-    if not (file.filename or "").lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
-    pdf_bytes = file.file.read(MAX_PDF_BYTES + 1)
-    if len(pdf_bytes) > MAX_PDF_BYTES:
+    name = file.filename or ""
+    if not name.lower().endswith(syllabus_parser.FILE_TYPES):
+        raise HTTPException(status_code=400, detail="Upload a PDF, Word file (.docx) or photo.")
+    data = file.file.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
         raise HTTPException(status_code=413, detail="That file is over 10 MB.")
 
     # Each upload costs an AI call, and drafts don't count toward the class limit
@@ -87,9 +96,12 @@ def upload_syllabus(
     db.set_setting("uploads", f"{date.today().isoformat()}:{used + 1}", user_id=user_id)
 
     try:
-        return syllabus_parser.parse_syllabus(pdf_bytes)
+        return syllabus_parser.parse_syllabus(name, data)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    except anthropic.APIError:
+        log.exception("Syllabus reader failed")
+        raise HTTPException(status_code=503, detail="The syllabus reader is busy. Try again in a minute.")
 
 
 class ImportTask(BaseModel):
@@ -172,9 +184,29 @@ def edit_task(task_id: int, fields: TaskEdit, user_id: str = Depends(get_current
 
 # ── Study plan ────────────────────────────────────────────────────────────────
 
+def _build_plan(user_id: str, today: date, now: int) -> dict:
+    tasks = db.get_tasks(user_id, include_hidden=True)
+    settings = db.get_scheduler_settings(user_id)
+    sessions = db.get_sessions(user_id)
+    vacations = db.get_vacations(user_id)
+    busy = db.get_busy(user_id)
+    plan = scheduler.generate_study_plan(
+        [t for t in tasks if not t["hidden"]], today=today, vacations=vacations,
+        settings=settings, sessions=sessions,
+        busy=busy, skips=db.get_skips(user_id), now=now,
+    )
+    return {
+        "tasks":       tasks,
+        "blocks":      scheduler.finished_blocks(tasks, sessions) + plan["blocks"],
+        "busy":        busy,
+        "study_hours": [settings["study_start"], settings["study_end"]],
+        "shortfalls":  plan["shortfalls"],
+        "vacations":   vacations,
+    }
+
+
 @app.get("/plan")
 def get_plan(
-    week_start: str | None = None,
     today: date | None = None,
     now: int = 0,
     user_id: str = Depends(get_current_user),
@@ -184,32 +216,7 @@ def get_plan(
     server_today = date.today()
     if today is None or abs((today - server_today).days) > 1:
         today = server_today
-    if week_start:
-        monday = date.fromisoformat(week_start)
-    else:
-        monday = today - timedelta(days=today.weekday())
-
-    all_tasks = db.get_tasks(user_id, include_hidden=True)
-    active_tasks = [t for t in all_tasks if not t["hidden"]]
-    vacations = db.get_vacations(user_id)
-    sched_settings = db.get_scheduler_settings(user_id)
-    sessions = db.get_sessions(user_id)
-    busy = db.get_busy(user_id)
-    plan = scheduler.generate_study_plan(
-        active_tasks, today=today, vacations=vacations,
-        settings=sched_settings, sessions=sessions,
-        busy=busy, skips=db.get_skips(user_id), now=now,
-    )
-
-    return {
-        "week_start": monday.isoformat(),
-        "tasks":      all_tasks,
-        "blocks":     scheduler.finished_blocks(all_tasks, sessions) + plan["blocks"],
-        "busy":       busy,
-        "study_hours": [sched_settings["study_start"], sched_settings["study_end"]],
-        "shortfalls": plan["shortfalls"],
-        "vacations":  vacations,
-    }
+    return _build_plan(user_id, today, now)
 
 
 @app.get("/plan/limits")
@@ -371,6 +378,119 @@ def update_scheduler_settings(updates: dict[str, float], user_id: str = Depends(
     return db.get_scheduler_settings(user_id)
 
 
+# ── Email reminders ──────────────────────────────────────────────────────────
+
+class ReminderSave(BaseModel):
+    timezone: str
+    hour: int = Field(ge=0, le=23)
+
+
+@app.get("/reminders")
+def get_reminders(user_id: str = Depends(get_current_user)):
+    r = db.get_reminder(user_id)
+    return {
+        "available": reminders.configured() and clerk.configured(),
+        "on": r is not None,
+        "hour": r["hour"] if r else 8,
+        "email": r["email"] if r else None,
+    }
+
+
+@app.put("/reminders")
+def turn_on_reminders(body: ReminderSave, user_id: str = Depends(get_current_user)):
+    if not (reminders.configured() and clerk.configured()):
+        raise HTTPException(status_code=503, detail="Email reminders aren't set up yet.")
+    if not db.is_timezone(body.timezone):
+        raise HTTPException(status_code=400, detail="That time zone isn't recognized.")
+    # Ask Clerk for the address, so nobody can point these emails at someone else
+    try:
+        email = clerk.verified_email(user_id)
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="Your email couldn't be looked up. Try again in a minute.")
+    if not email:
+        raise HTTPException(status_code=400, detail="Verify your email address in your account first.")
+    db.save_reminder(user_id, email, body.timezone, body.hour)
+    return get_reminders(user_id)
+
+
+@app.delete("/reminders")
+def turn_off_reminders(user_id: str = Depends(get_current_user)):
+    db.delete_reminder(user_id)
+    return get_reminders(user_id)
+
+
+@app.post("/reminders/run")
+def run_reminders(request: Request):
+    """Called on a schedule, about every 15 minutes, by whatever hosts the backend."""
+    secret = os.getenv("CRON_SECRET", "")
+    given = request.headers.get("authorization", "")
+    if not secret or not compare_digest(given.encode(), f"Bearer {secret}".encode()):
+        raise HTTPException(status_code=401, detail="Not allowed.")
+    if not reminders.configured():
+        raise HTTPException(status_code=503, detail="Email reminders aren't set up yet.")
+    return reminders.run(db, _build_plan)
+
+
+def _page(body: str) -> HTMLResponse:
+    return HTMLResponse(
+        '<!DOCTYPE html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1">'
+        "<title>Syllabuddy emails</title>"
+        f'<body style="font:18px/1.5 system-ui,sans-serif;max-width:28rem;margin:15vh auto;padding:0 20px">{body}')
+
+
+# Opening the link only asks, because email scanners open links on their own.
+# The unsubscribe button built into email apps sends the POST directly.
+@app.get("/unsubscribe/{token}")
+def unsubscribe_page(token: UUID):
+    return _page('<h1 style="font-size:26px">Stop daily study emails?</h1><form method="post">'
+                 '<button style="font:inherit;font-weight:700;padding:10px 18px">Stop emails</button></form>')
+
+
+@app.post("/unsubscribe/{token}")
+def unsubscribe(token: UUID):
+    db.unsubscribe(str(token))
+    return _page('<h1 style="font-size:26px">You won\'t get daily study emails anymore.</h1>'
+                 "<p>You can turn them back on in Syllabuddy, under Account.</p>")
+
+
+# ── Account ───────────────────────────────────────────────────────────────────
+
+@app.get("/account/export")
+def export_account(user_id: str = Depends(get_current_user)):
+    reminder = db.get_reminder(user_id)
+    return {
+        "classes":   db.get_classes(user_id),
+        "tasks":     db.get_tasks(user_id, include_hidden=True),
+        "sessions":  db.get_sessions(user_id),
+        "busy":      db.get_busy(user_id),
+        "time_off":  db.get_vacations(user_id),
+        "settings":  db.get_scheduler_settings(user_id),
+        "premium":   _is_premium(user_id),
+        "reminders": reminder and {k: reminder[k] for k in ("email", "timezone", "hour")},
+    }
+
+
+@app.delete("/account")
+def delete_account(user_id: str = Depends(get_current_user)):
+    """Stop billing first, then delete the data, then the login. Safe to retry."""
+    customers = db.stripe_customers(user_id)
+    if not clerk.configured() or (customers and not stripe.api_key):
+        raise HTTPException(status_code=503, detail="Accounts can't be deleted here yet. Email us and we'll do it.")
+    try:
+        for customer in customers:
+            try:
+                stripe.Customer.delete(customer)  # also cancels their subscription
+            except stripe.InvalidRequestError as e:
+                if e.code != "resource_missing":
+                    raise
+        db.delete_account(user_id)
+        clerk.delete_user(user_id)
+    except (stripe.StripeError, httpx.HTTPError):
+        log.exception("Account deletion failed")
+        raise HTTPException(status_code=502, detail="Your account wasn't fully deleted. Please try again.")
+    return {"ok": True}
+
+
 # ── Upgrade / Stripe ──────────────────────────────────────────────────────────
 
 @app.post("/upgrade/checkout")
@@ -387,7 +507,19 @@ def create_checkout(user_id: str = Depends(get_current_user)):
         cancel_url=f"{FRONTEND_URL}?upgraded=0",
         client_reference_id=user_id,
         metadata={"user_id": user_id},
+        # Coming back after cancelling? Keep the same Stripe customer
+        **({"customer": customers[-1]} if (customers := db.stripe_customers(user_id)) else {}),
     )
+    return {"url": session.url}
+
+
+@app.post("/billing/portal")
+def billing_portal(user_id: str = Depends(get_current_user)):
+    """Stripe's own page for changing a card or cancelling."""
+    customers = db.stripe_customers(user_id)
+    if not customers or not stripe.api_key:
+        raise HTTPException(status_code=404, detail="There's no subscription on this account.")
+    session = stripe.billing_portal.Session.create(customer=customers[-1], return_url=FRONTEND_URL)
     return {"url": session.url}
 
 

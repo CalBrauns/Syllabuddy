@@ -72,7 +72,7 @@ function downloadICS(plan) {
   URL.revokeObjectURL(url)
 }
 
-export default function Calendar({ view, onViewChange, currentDate, onNavigate, plan, onRefresh, onToggle, onToggleBlock, onOpenBlock, onMoveBlock }) {
+export default function Calendar({ view, onViewChange, currentDate, onNavigate, plan, onRefresh, onToggle, onToggleBlock, onOpenBlock, onMoveBlock, onEditTask }) {
   const today = dayjs().format('YYYY-MM-DD')
 
   const tasksByDay = {}
@@ -155,7 +155,7 @@ export default function Calendar({ view, onViewChange, currentDate, onNavigate, 
           plan={plan}
           tasksByDay={tasksByDay}
           blocksByDay={blocksByDay}
-          onDelete={handleDeleteTask}
+          onEditTask={onEditTask}
           onToggle={onToggle}
           onToggleBlock={onToggleBlock}
           onOpenBlock={onOpenBlock}

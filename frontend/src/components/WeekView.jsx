@@ -7,7 +7,7 @@ const SNAP = 15
 
 const TYPE_LABELS = { exam: 'Exam', assignment: 'Assignment', project: 'Project', quiz: 'Quiz', reading: 'Reading', other: 'Task' }
 
-export default function WeekView({ monday, today, plan, tasksByDay, blocksByDay, onToggle, onDelete, onOpenBlock, onToggleBlock, onMoveBlock }) {
+export default function WeekView({ monday, today, plan, tasksByDay, blocksByDay, onToggle, onEditTask, onOpenBlock, onToggleBlock, onMoveBlock }) {
   const days = Array.from({ length: 7 }, (_, i) => dayjs(monday).add(i, 'day'))
   const keys = days.map(d => d.format('YYYY-MM-DD'))
   const inWeek = keys.flatMap(k => blocksByDay[k] || [])
@@ -15,14 +15,14 @@ export default function WeekView({ monday, today, plan, tasksByDay, blocksByDay,
   return (
     <>
       <div className="hidden md:block">
-        <Grid {...{ days, keys, today, plan, inWeek, tasksByDay, blocksByDay, onToggle, onDelete, onOpenBlock, onMoveBlock }} />
+        <Grid {...{ days, keys, today, plan, inWeek, tasksByDay, blocksByDay, onToggle, onEditTask, onOpenBlock, onMoveBlock }} />
       </div>
       <div className="md:hidden space-y-2">
         {days.map((day, i) => (
           <DayList
             key={keys[i]} day={day} isToday={keys[i] === today}
             tasks={tasksByDay[keys[i]] || []} blocks={blocksByDay[keys[i]] || []}
-            {...{ onToggle, onOpenBlock, onToggleBlock }}
+            {...{ onToggle, onEditTask, onOpenBlock, onToggleBlock }}
           />
         ))}
       </div>
@@ -41,7 +41,7 @@ function busyOn(day, busy) {
   return out
 }
 
-function Grid({ days, keys, today, plan, inWeek, tasksByDay, blocksByDay, onToggle, onDelete, onOpenBlock, onMoveBlock }) {
+function Grid({ days, keys, today, plan, inWeek, tasksByDay, blocksByDay, onToggle, onEditTask, onOpenBlock, onMoveBlock }) {
   const dragging = useRef(null)
   const [target, setTarget] = useState(null)
 
@@ -75,7 +75,7 @@ function Grid({ days, keys, today, plan, inWeek, tasksByDay, blocksByDay, onTogg
               <p className={`text-sm font-semibold mb-1.5 ${keys[i] === today ? 'text-white' : 'text-gray-400'}`}>
                 {day.format('ddd D')}
               </p>
-              {tasks.map(t => <DueItem key={t.id} task={t} onToggle={onToggle} onDelete={onDelete} />)}
+              {tasks.map(t => <DueItem key={t.id} task={t} onToggle={onToggle} onEdit={onEditTask} />)}
             </div>
           )
         })}
@@ -153,34 +153,35 @@ function Grid({ days, keys, today, plan, inWeek, tasksByDay, blocksByDay, onTogg
   )
 }
 
-function DueItem({ task, onToggle, onDelete }) {
+function DueItem({ task, onToggle, onEdit }) {
   const done = Boolean(task.hidden)
   return (
-    <div className="group flex items-start gap-1.5 mb-1">
+    <div className="flex items-start gap-1.5 mb-1">
       <input
         type="checkbox" checked={done} onChange={() => onToggle(task.id)} aria-label={`${task.title} done`}
         className="mt-0.5 w-3 h-3 shrink-0 cursor-pointer" style={{ accentColor: task.color }}
       />
-      <span className={`text-xs leading-tight min-w-0 break-words flex-1 ${done ? 'line-through text-gray-600' : 'text-gray-200'}`}>
+      <button onClick={() => onEdit(task)} title="Edit"
+        className={`text-left text-xs leading-tight min-w-0 break-words flex-1 hover:underline underline-offset-4 ${done ? 'line-through text-gray-600' : 'text-gray-200'}`}>
         {task.title} <span className="text-gray-500">{TYPE_LABELS[task.type]} due</span>
-      </span>
-      <button onClick={() => onDelete(task.id)} aria-label={`Delete ${task.title}`}
-        className="text-xs text-gray-600 hover:text-red-400 opacity-0 group-hover:opacity-100 focus:opacity-100">✕</button>
+      </button>
     </div>
   )
 }
 
-function DayList({ day, isToday, tasks, blocks, onToggle, onOpenBlock, onToggleBlock }) {
+function DayList({ day, isToday, tasks, blocks, onToggle, onEditTask, onOpenBlock, onToggleBlock }) {
   return (
     <section className={`rounded-xl border px-4 py-3 ${isToday ? 'border-white/25' : 'border-gray-900'}`}>
       <h3 className={`text-sm font-semibold ${isToday ? 'text-white' : 'text-gray-400'}`}>
         {isToday ? 'Today' : day.format('dddd, MMM D')}
       </h3>
       {tasks.map(t => (
-        <label key={t.id} className="flex items-center gap-3 mt-2 text-sm">
-          <input type="checkbox" checked={Boolean(t.hidden)} onChange={() => onToggle(t.id)} className="w-4 h-4" style={{ accentColor: t.color }} />
-          <span className={t.hidden ? 'line-through text-gray-600' : 'text-gray-200'}>{t.title} <span className="text-gray-500">{TYPE_LABELS[t.type]} due</span></span>
-        </label>
+        <div key={t.id} className="flex items-center gap-3 mt-2 text-sm">
+          <input type="checkbox" checked={Boolean(t.hidden)} onChange={() => onToggle(t.id)} aria-label={`${t.title} done`} className="w-4 h-4" style={{ accentColor: t.color }} />
+          <button onClick={() => onEditTask(t)} className={`text-left hover:underline underline-offset-4 ${t.hidden ? 'line-through text-gray-600' : 'text-gray-200'}`}>
+            {t.title} <span className="text-gray-500">{TYPE_LABELS[t.type]} due</span>
+          </button>
+        </div>
       ))}
       {blocks.map(b => <SessionRow key={blockKey(b)} block={b} onOpen={onOpenBlock} onToggle={onToggleBlock} />)}
       {!tasks.length && !blocks.length && <p className="text-sm text-gray-600 mt-1">Nothing planned</p>}

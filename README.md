@@ -26,9 +26,26 @@ Backend:
 | `ANTHROPIC_API_KEY` | Claude API key |
 | `CLERK_JWKS_URL` | Clerk's JWKS address |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID` | Stripe |
-| `FRONTEND_URL`, `ALLOWED_ORIGINS` | Where the frontend is hosted |
+| `CLERK_SECRET_KEY` | Clerk's secret key. Needed for account deletion and reminders |
+| `FRONTEND_URL`, `ALLOWED_ORIGINS` | Where the frontend is hosted, with no slash at the end |
+| `API_URL` | The backend's own public address, for unsubscribe links |
+| `RESEND_API_KEY`, `REMINDER_FROM` | Resend key, and a sender like `Syllabuddy <hello@yourdomain.com>` |
+| `CRON_SECRET` | A long random password for the reminder schedule |
 
 Frontend: `VITE_CLERK_PUBLISHABLE_KEY` and `VITE_API_URL` (the backend's address).
+
+## Daily emails
+
+Once the reminder settings above are in place, have your host or a scheduler call this every 15 minutes:
+
+    curl -X POST -H "Authorization: Bearer $CRON_SECRET" $API_URL/reminders/run
+
+Each student gets at most one a day, at the hour they picked, and only when there's something to do.
+
+## Before launch
+
+- In Clerk, turn off "Allow users to delete their accounts". Deleting from Syllabuddy also removes their data and cancels billing; Clerk's own button wouldn't.
+- In Stripe, turn on the customer portal so students can cancel.
 
 ## Run it locally
 
