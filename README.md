@@ -30,7 +30,7 @@ Backend:
 | `FRONTEND_URL`, `ALLOWED_ORIGINS` | Where the frontend is hosted, with no slash at the end |
 | `API_URL` | The backend's own public address, for unsubscribe links |
 | `RESEND_API_KEY`, `REMINDER_FROM` | Resend key, and a sender like `Syllabuddy <hello@yourdomain.com>` |
-| `BETA_MODE` | Set to `true` while testing: unlimited classes, no upgrade button, no charges |
+| `BETA_MODE` | Set to `true` while testing: up to 30 classes, no upgrade button, no charges |
 | `ALL_UPLOADS_PER_DAY` | Optional. Most syllabi read per day across all users, to cap the Claude bill. Default 200. |
 | `CRON_SECRET` | A long random password for the reminder schedule |
 
