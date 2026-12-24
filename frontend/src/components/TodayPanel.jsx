@@ -1,5 +1,6 @@
-import { useState } from 'react'
 import dayjs from 'dayjs'
+import { SessionRow } from './WeekView'
+import { blockKey, fmtDuration } from '../time'
 
 function urgencyColor(dueDate) {
   const days = dayjs(dueDate).diff(dayjs().startOf('day'), 'day')
@@ -9,39 +10,11 @@ function urgencyColor(dueDate) {
   return '#22c55e'
 }
 
-function studyUrgencyColor(blockDate, dueDate) {
-  const days = dayjs(dueDate).diff(dayjs(blockDate).startOf('day'), 'day')
-  if (days <= 1) return '#ef4444'
-  if (days <= 4) return '#f97316'
-  if (days < 7)  return '#eab308'
-  return '#22c55e'
-}
-
-const TYPE_ICONS = {
-  exam: '📝',
-  assignment: '📄',
-  project: '🗂',
-  quiz: '❓',
-  reading: '📖',
-  other: '📌',
-}
-
-export default function TodayPanel({ plan, onToggle }) {
+export default function TodayPanel({ plan, onToggle, onToggleBlock, onOpenBlock }) {
   const today = dayjs().format('YYYY-MM-DD')
   const todayBlocks = plan?.blocks?.filter(b => b.date === today) ?? []
   const todayDue = plan?.tasks?.filter(t => t.due_date === today) ?? []
   const totalHours = todayBlocks.reduce((s, b) => s + b.hours, 0)
-  const maxBlockHours = Math.max(...todayBlocks.map(b => b.hours), 0.1)
-  const [checkedBlocks, setCheckedBlocks] = useState(new Set())
-
-  function toggleBlock(key) {
-    setCheckedBlocks(prev => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }
 
   const greeting = getGreeting()
 
@@ -68,7 +41,7 @@ export default function TodayPanel({ plan, onToggle }) {
         </div>
         {totalHours > 0 && (
           <div className="text-right">
-            <p className="text-xl font-bold text-white">{totalHours.toFixed(1)}h</p>
+            <p className="text-xl font-bold text-white">{fmtDuration(totalHours)}</p>
             <p className="text-[10px] text-gray-600 uppercase tracking-wider">scheduled</p>
           </div>
         )}
@@ -103,59 +76,9 @@ export default function TodayPanel({ plan, onToggle }) {
         </div>
       )}
 
-      {/* Study blocks */}
-      {todayBlocks.length > 0 && (
-        <div className="space-y-3">
-          {todayBlocks.map((block, i) => {
-            const blockKey = `${block.task_id}-${block.date}`
-            const isChecked = checkedBlocks.has(blockKey)
-            const urgency = studyUrgencyColor(block.date, block.due_date)
-            const pct = Math.round((block.hours / maxBlockHours) * 100)
-            return (
-              <div key={i} className={isChecked ? 'opacity-50' : ''}>
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={() => toggleBlock(blockKey)}
-                      className="shrink-0 w-3.5 h-3.5 rounded cursor-pointer"
-                      style={{ accentColor: urgency }}
-                    />
-                    <div className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: urgency }} />
-                    <div className="min-w-0">
-                      <p className={`text-sm font-medium truncate leading-none ${isChecked ? 'line-through text-gray-600' : 'text-gray-200'}`}>
-                        {block.task_title}
-                      </p>
-                      <p className="text-[10px] text-gray-600 mt-0.5">{block.class_name}</p>
-                    </div>
-                  </div>
-                  <span className="text-xs font-semibold text-gray-400 shrink-0 ml-2">{block.hours}h</span>
-                </div>
-                <div className="h-px rounded-full bg-gray-900">
-                  <div
-                    className="h-px rounded-full transition-all"
-                    style={{ width: `${pct}%`, backgroundColor: isChecked ? '#4b5563' : urgency }}
-                  />
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      )}
-
-      {/* Footer */}
-      <div className="mt-4 pt-3 border-t border-gray-900 flex items-center justify-between">
-        <p className="text-[10px] text-gray-700">
-          {todayBlocks.length} study {todayBlocks.length === 1 ? 'block' : 'blocks'}
-          {todayDue.length > 0 ? ` · ${todayDue.length} due` : ''}
-        </p>
-        <div className="flex gap-1">
-          {[...new Set(todayBlocks.map(b => b.color))].map(color => (
-            <span key={color} className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: color }} />
-          ))}
-        </div>
-      </div>
+      {todayBlocks.map(b => (
+        <SessionRow key={blockKey(b)} block={b} onOpen={onOpenBlock} onToggle={onToggleBlock} />
+      ))}
     </div>
   )
 }

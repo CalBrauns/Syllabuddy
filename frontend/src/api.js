@@ -1,3 +1,5 @@
+import dayjs from 'dayjs'
+
 const BASE = import.meta.env.VITE_API_URL ?? '/api'
 
 let _getToken = async () => null
@@ -38,8 +40,12 @@ export async function uploadSyllabus(file) {
 }
 
 export async function getPlan(weekStart) {
-  const qs = weekStart ? `?week_start=${weekStart}` : ''
-  const r = await fetch(`${BASE}/plan${qs}`, { headers: await authHeaders() })
+  const params = new URLSearchParams({
+    today: dayjs().format('YYYY-MM-DD'),
+    now: dayjs().hour() * 60 + dayjs().minute(),
+  })
+  if (weekStart) params.set('week_start', weekStart)
+  const r = await fetch(`${BASE}/plan?${params}`, { headers: await authHeaders() })
   return r.json()
 }
 
@@ -75,6 +81,41 @@ export async function toggleTask(id) {
   })
   return r.json()
 }
+
+async function send(method, path, body) {
+  const r = await fetch(`${BASE}${path}`, {
+    method,
+    headers: { ...(body && { 'Content-Type': 'application/json' }), ...(await authHeaders()) },
+    body: body && JSON.stringify(body),
+  })
+  if (!r.ok) {
+    const { detail } = await r.json().catch(() => ({}))
+    throw new Error(typeof detail === 'string' ? detail : 'Something went wrong. Please try again.')
+  }
+  return r.json()
+}
+
+export const importClass = draft => send('POST', '/classes/import', draft)
+
+// A planned session has no id until the student finishes or moves it
+function saveSession(block, changes) {
+  if (block.id) return send('PATCH', `/sessions/${block.id}`, changes)
+  const { task_id, date, start, hours, focus, topics } = block
+  return send('POST', '/sessions', {
+    task_id, date, start, hours, focus, topics, ...changes,
+    ...(changes.date && { moved_from: date }),
+  })
+}
+
+export const setSessionDone = (block, done) =>
+  saveSession(block, { done, focus: block.focus, topics: block.topics })
+export const moveSession = (block, date, start) => saveSession(block, { date, start })
+export const resetSession = block => send('DELETE', `/sessions/${block.id}`)
+export const skipDay = block =>
+  send('POST', '/sessions/skip', { task_id: block.task_id, date: block.date })
+
+export const addBusy = busy => send('POST', '/busy', busy)
+export const deleteBusy = id => send('DELETE', `/busy/${id}`)
 
 export async function deleteTask(id) {
   await fetch(`${BASE}/tasks/${id}`, { method: 'DELETE', headers: await authHeaders() })

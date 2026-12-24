@@ -1,17 +1,33 @@
 """
-Generates study time blocks by spreading estimated hours across
-the days leading up to each task's due date.
+Generates study sessions by spreading each task's remaining hours across the
+days before it is due.
 
 Rules:
-- Weighted distribution (more time closer to due date)
-- Daily cap: 2h per day
-- Priority: exam > project > quiz > assignment
-- Overflow: low-priority blocks pushed earlier, never past today or due date
+- Time is handled in 15-minute units; a task's hours are rounded up to the next one
+- Weighted distribution (more time closer to the due date)
+- The daily cap is never exceeded, and nothing lands on a vacation day,
+  before today, or on the due date itself
+- Hours that don't fit on their ideal day move to another day that has room,
+  rearranging other tasks' sessions when that is the only way to fit everything
+- Priority when it can't all fit: exam > project > quiz > assignment
+- Hours that can't fit anywhere are reported as shortfalls, never dropped silently
+- Sessions get real start times inside the student's study hours, around busy times
+- Sessions the student finished or moved are fixed; everything else is planned around them
+- Exam and project sessions say which topics to work on, so everything gets covered
 """
+import math
+import re
+from collections import defaultdict, deque
 from datetime import date, timedelta
-from collections import defaultdict
 
 DAILY_CAP_HOURS = 2.0
+UNITS_PER_HOUR = 4  # 15-minute units
+UNIT_MINUTES = 15
+UNITS_PER_DAY = 24 * UNITS_PER_HOUR
+
+STUDY_START = 9 * 60       # minutes after midnight
+STUDY_END = 22 * 60
+PREFERRED_START = 18 * 60
 
 SPREAD_DAYS = {
     "exam":       7,
@@ -49,105 +65,173 @@ def _weights_for(n: int) -> list[float]:
     return [i / total for i in range(1, n + 1)]
 
 
-def _ideal_blocks(task: dict, today: date, vacation_dates: set = None, spread_overrides: dict = None) -> list[dict]:
-    due = date.fromisoformat(task["due_date"])
-    if due < today:
-        return []
-
-    spread_map = spread_overrides if spread_overrides else SPREAD_DAYS
-    spread = spread_map.get(task["type"], SPREAD_DAYS.get(task["type"], 3))
-    days_left = (due - today).days
-    actual_spread = min(spread, max(days_left, 1))
-    weights = _weights_for(actual_spread)[-actual_spread:]
-    total_w = sum(weights)
-
-    blocks = []
-    for i, w in enumerate(weights):
-        day = due - timedelta(days=actual_spread - i)
-        if day < today:
-            continue
-        if vacation_dates and day in vacation_dates:
-            continue
-        hours = round(task["estimated_hours"] * w / total_w, 2)
-        if hours < 0.1:
-            continue
-        blocks.append({
-            "date":       day,
-            "task_id":    task["id"],
-            "task_title": task["title"],
-            "class_id":   task.get("class_id"),
-            "class_name": task.get("class_name", ""),
-            "color":      task.get("color", "#6366f1"),
-            "hours":      hours,
-            "priority":   PRIORITY.get(task["type"], 1),
-            "due_date":   due,
-            "type":       task["type"],
-        })
-    return blocks
+def _to_units(hours: float) -> int:
+    return max(0, math.ceil(round(hours * UNITS_PER_HOUR, 4)))
 
 
-def _apply_daily_cap(blocks: list[dict], today: date, daily_cap: float = DAILY_CAP_HOURS) -> list[dict]:
-    """Push overflow from low-priority blocks to earlier days."""
-    by_date: dict[date, list] = defaultdict(list)
-    for b in blocks:
-        by_date[b["date"]].append(b)
-
-    # Process latest → earliest so overflow propagates backward
-    result_by_date: dict[date, list] = defaultdict(list)
-
-    for day in sorted(by_date.keys(), reverse=True):
-        day_blocks = by_date[day][:]
-        total = sum(b["hours"] for b in day_blocks)
-
-        if total <= daily_cap + 0.05:
-            result_by_date[day].extend(day_blocks)
-            continue
-
-        # High priority stays, low priority gets pushed earlier
-        day_blocks.sort(key=lambda b: -b["priority"])
-
-        kept: list[dict] = []
-        to_move: list[dict] = []
-        cap_remaining = daily_cap
-
-        for b in day_blocks:
-            if cap_remaining <= 0.05:
-                to_move.append(b)
-                continue
-            if b["hours"] <= cap_remaining:
-                kept.append(b)
-                cap_remaining -= b["hours"]
-            else:
-                kept.append({**b, "hours": round(cap_remaining, 2)})
-                to_move.append({**b, "hours": round(b["hours"] - cap_remaining, 2)})
-                cap_remaining = 0
-
-        result_by_date[day].extend(kept)
-
-        prev = day - timedelta(days=1)
-        if prev >= today:
-            by_date[prev].extend(to_move)
-        # If nowhere to push, drop (can't schedule before today)
-
-    result = []
-    for day_blocks in result_by_date.values():
-        result.extend(day_blocks)
-    return result
+def _split(units: int, weights: list[float]) -> list[int]:
+    """Split by weight into half-hour pieces, losing nothing to rounding."""
+    halves, odd = divmod(units, 2)
+    total = sum(weights)
+    exact = [halves * w / total for w in weights]
+    shares = [int(x) for x in exact]
+    by_remainder = sorted(range(len(exact)), key=lambda i: (shares[i] - exact[i], -i))
+    for i in by_remainder[:halves - sum(shares)]:
+        shares[i] += 1
+    shares = [2 * x for x in shares]
+    shares[max(range(len(shares)), key=lambda i: (shares[i], i))] += odd
+    return shares
 
 
-def generate_study_blocks(tasks: list[dict], today: date | None = None, vacations: list[dict] | None = None, settings: dict | None = None) -> list[dict]:
+class _Planner:
+    def __init__(self, capacity):
+        self.capacity = capacity                  # day -> units allowed (function)
+        self.used = defaultdict(int)              # day -> units
+        self.plan = defaultdict(lambda: defaultdict(int))  # day -> task_id -> units
+        self.days: dict[int, list[date]] = {}     # task_id -> usable days, latest first
+
+    def room(self, day: date) -> int:
+        return self.capacity(day) - self.used[day]
+
+    def add(self, day: date, task_id: int, units: int):
+        self.used[day] += units
+        self.plan[day][task_id] += units
+        if self.plan[day][task_id] == 0:
+            del self.plan[day][task_id]
+
+    def place_anywhere(self, task_id: int) -> bool:
+        """Place one unit, moving other tasks' units along if that frees a slot."""
+        came_from: dict[date, tuple] = {}
+        queue = deque([(task_id, None)])
+        seen_tasks = {task_id}
+        while queue:
+            mover, from_day = queue.popleft()
+            for day in self.days[mover]:
+                if day in came_from:
+                    continue
+                came_from[day] = (mover, from_day)
+                if self.room(day) > 0:
+                    while day is not None:
+                        mover, prev = came_from[day]
+                        self.add(day, mover, 1)
+                        if prev is not None:
+                            self.add(prev, mover, -1)
+                        day = prev
+                    return True
+                for other in self.plan[day]:
+                    if other not in seen_tasks:
+                        seen_tasks.add(other)
+                        queue.append((other, day))
+        return False
+
+
+def _open_slots(day, today, now, start, end, busy, fixed) -> list[bool]:
+    """Which 15-minute slots of `day` are available for a new session."""
+    slots = [start <= i * UNIT_MINUTES and (i + 1) * UNIT_MINUTES <= end
+             for i in range(UNITS_PER_DAY)]
+
+    def block(a: float, b: float):
+        for i in range(max(0, int(a // UNIT_MINUTES)), min(UNITS_PER_DAY, math.ceil(b / UNIT_MINUTES))):
+            slots[i] = False
+
+    for x in busy:
+        overnight = x["end"] <= x["start"]
+        if day.weekday() in x["days"]:
+            block(x["start"], 24 * 60 if overnight else x["end"])
+        if overnight and (day.weekday() - 1) % 7 in x["days"]:
+            block(0, x["end"])
+    for x in fixed:
+        block(x["start"], x["start"] + x["hours"] * 60)
+    if day == today:
+        block(0, now - 30)  # a session that just started stays where it is
+    return slots
+
+
+def _take_slots(slots: list[bool], units: int, preferred: int) -> list[tuple[int, int]]:
+    """Claim `units` slots near the preferred time, in one piece when possible."""
+    first = preferred // UNIT_MINUTES
+    order = list(range(first, UNITS_PER_DAY)) + list(range(first - 1, -1, -1))
+    pieces = []
+    while units:
+        for size in range(units, 0, -1):
+            at = next((i for i in order if i + size <= UNITS_PER_DAY and all(slots[i:i + size])), None)
+            if at is not None:
+                break
+        else:
+            break
+        slots[at:at + size] = [False] * size
+        pieces.append((at * UNIT_MINUTES, size))
+        units -= size
+    return pieces
+
+
+def join_topics(topics: list[str]) -> str:
+    """["Chapter 3", "Chapter 4"] -> "Chapters 3–4"; anything else is listed."""
+    nums = [re.fullmatch(r"(?:chapter|ch\.?)\s*(\d+)", t.strip(), re.I) for t in topics]
+    if len(topics) > 1 and all(nums):
+        n = [int(m.group(1)) for m in nums]
+        if n == list(range(n[0], n[0] + len(n))):
+            return f"Chapters {n[0]}–{n[-1]}"
+        return "Chapters " + ", ".join(map(str, n))
+    return ", ".join(topics)
+
+
+def _assign_topics(task: dict, blocks: list[dict]):
+    """Spread the topics not yet covered over the task's upcoming sessions, in order."""
+    topics = task.get("topics") or []
+    if not topics or not blocks:
+        return
+    blocks.sort(key=lambda b: (b["date"], b["start"]))
+    covered = {t for b in task["_finished"] for t in b.get("topics", [])}
+    left = [t for t in topics if t not in covered]
+    is_test = task["type"] in ("exam", "quiz")
+
+    # Tests end with a review of everything, once there's a session to spare
+    if is_test and (not left or len(blocks) > 1):
+        *working, last = blocks
+        last["focus"] = f"Review {join_topics(topics)}"
+        if not left:
+            for b in working:
+                b["focus"] = last["focus"]
+            return
+    else:
+        working = blocks
+
+    n, k = len(left), len(working)
+    for i, b in enumerate(working):
+        share = left[i * n // k:(i + 1) * n // k] or [left[i * n // k]]
+        # A topic spread over several sessions counts as covered after its last one
+        finishes = [t for j, t in enumerate(left) if j in range(i * n // k, (i + 1) * n // k)]
+        b["topics"] = finishes
+        b["focus"] = ("Study " if is_test else "") + join_topics(share)
+
+
+def generate_study_plan(
+    tasks: list[dict],
+    today: date | None = None,
+    vacations: list[dict] | None = None,
+    settings: dict | None = None,
+    sessions: list[dict] | None = None,
+    busy: list[dict] | None = None,
+    skips: set[tuple[int, str]] | None = None,
+    now: int = 0,
+) -> dict:
+    """
+    Returns {"blocks": [...], "shortfalls": [...]}.
+
+    `sessions` are the ones the student touched: finished (done) or moved to a
+    set time. Finished ones count toward the task's hours. A moved one that was
+    missed counts for nothing, so its hours are planned again.
+    `busy` is [{days: [0=Mon..6], start, end}] in minutes; `skips` holds
+    (task_id, date) pairs the student said no to; `now` is minutes after midnight.
+    """
     today = today or date.today()
     s = settings or {}
-
-    daily_cap = float(s.get("daily_cap", DAILY_CAP_HOURS))
-    spread_overrides = {
-        "exam":       int(s.get("spread_exam",       SPREAD_DAYS["exam"])),
-        "project":    int(s.get("spread_project",    SPREAD_DAYS["project"])),
-        "assignment": int(s.get("spread_assignment", SPREAD_DAYS["assignment"])),
-        "quiz":       int(s.get("spread_quiz",       SPREAD_DAYS["quiz"])),
-        "reading":    int(s.get("spread_reading",    SPREAD_DAYS["reading"])),
-        "other":      int(s.get("spread_other",      SPREAD_DAYS["other"])),
-    }
+    busy, skips = busy or [], skips or set()
+    cap_units = int(float(s.get("daily_cap", DAILY_CAP_HOURS)) * UNITS_PER_HOUR)
+    study_start = int(s.get("study_start", STUDY_START))
+    study_end = int(s.get("study_end", STUDY_END))
+    preferred = int(s.get("preferred_start", PREFERRED_START))
 
     vacation_dates: set[date] = set()
     for v in (vacations or []):
@@ -157,37 +241,125 @@ def generate_study_blocks(tasks: list[dict], today: date | None = None, vacation
             vacation_dates.add(d)
             d += timedelta(days=1)
 
-    raw: list[dict] = []
-    for task in tasks:
-        raw.extend(_ideal_blocks(task, today, vacation_dates, spread_overrides))
-
-    capped = _apply_daily_cap(raw, today, daily_cap)
-
-    # Merge blocks that share the same task and date (overflow can land on a day
-    # that already has a block for the same task)
-    merged: dict[tuple, dict] = {}
-    for b in capped:
-        key = (b["task_id"], b["date"])
-        if key in merged:
-            merged[key]["hours"] = round(merged[key]["hours"] + b["hours"], 2)
+    by_id = {t["id"]: t for t in tasks}
+    finished: dict[int, list] = defaultdict(list)
+    moved: dict[int, list] = defaultdict(list)
+    fixed_by_day: dict[str, list] = defaultdict(list)
+    for x in (sessions or []):
+        task = by_id.get(x["task_id"])
+        if x["done"]:
+            finished[x["task_id"]].append(x)
+        elif task and today.isoformat() <= x["date"] < task["due_date"]:
+            moved[x["task_id"]].append(x)
         else:
-            merged[key] = dict(b)
-    capped = list(merged.values())
+            continue
+        fixed_by_day[x["date"]].append(x)
 
-    capped.sort(key=lambda b: b["date"])
+    slot_cache: dict[date, list[bool]] = {}
 
+    def slots(day: date) -> list[bool]:
+        if day not in slot_cache:
+            slot_cache[day] = _open_slots(day, today, now, study_start, study_end,
+                                          busy, fixed_by_day[day.isoformat()])
+        return slot_cache[day]
+
+    capacity_cache: dict[date, int] = {}
+
+    def capacity(day: date) -> int:
+        if day not in capacity_cache:
+            fixed = sum(_to_units(x["hours"]) for x in fixed_by_day[day.isoformat()])
+            capacity_cache[day] = max(0, min(cap_units - fixed, sum(slots(day))))
+        return capacity_cache[day]
+
+    planner = _Planner(capacity)
+    pending = []
+    for task in tasks:
+        due = date.fromisoformat(task["due_date"])
+        saved = finished[task["id"]] + moved[task["id"]]
+        units = _to_units(task["estimated_hours"] - sum(x["hours"] for x in saved))
+        if due <= today or units == 0:
+            continue
+        # A day already holding one of this task's saved sessions doesn't get another
+        taken = {x["date"] for x in saved}
+        days = [today + timedelta(days=i) for i in range((due - today).days)]
+        days = [d for d in days if d not in vacation_dates
+                and d.isoformat() not in taken
+                and (task["id"], d.isoformat()) not in skips]
+        planner.days[task["id"]] = days[::-1]
+        pending.append((task, due, days, units))
+
+    pending.sort(key=lambda p: (-PRIORITY.get(p[0]["type"], 1), p[1], p[0]["id"]))
+
+    leftover: dict[int, int] = {}
+    # First pass: ideal days. Second pass: find room for whatever didn't fit.
+    for task, due, days, units in pending:
+        spread = int(s.get(f"spread_{task['type']}", SPREAD_DAYS.get(task["type"], 3)))
+        window = [d for d in days if d >= due - timedelta(days=spread)] or days[-spread:]
+        if window:
+            for day, share in zip(window, _split(units, _weights_for(len(window)))):
+                fits = min(share, max(0, planner.room(day)))
+                if fits:
+                    planner.add(day, task["id"], fits)
+                    units -= fits
+        leftover[task["id"]] = units
+
+    shortfalls = []
+    for task, due, days, _ in pending:
+        left = leftover[task["id"]]
+        while left and planner.place_anywhere(task["id"]):
+            left -= 1
+        if left:
+            shortfalls.append({
+                "task_id":    task["id"],
+                "task_title": task["title"],
+                "class_id":   task.get("class_id"),
+                "class_name": task.get("class_name", ""),
+                "due_date":   due.isoformat(),
+                "hours":      left / UNITS_PER_HOUR,
+            })
+
+    rank = {p[0]["id"]: i for i, p in enumerate(pending)}
+    upcoming: dict[int, list] = defaultdict(list)
+    for day in sorted(planner.plan):
+        for task_id, units in sorted(planner.plan[day].items(), key=lambda x: rank[x[0]]):
+            for start, size in _take_slots(slots(day), units, preferred):
+                upcoming[task_id].append(
+                    _block(by_id[task_id], day.isoformat(), start, size / UNITS_PER_HOUR))
+    for task_id, xs in moved.items():
+        upcoming[task_id] += [_block(by_id[task_id], x["date"], x["start"], x["hours"], id=x["id"])
+                              for x in xs]
+
+    blocks = []
+    for task_id, task_blocks in upcoming.items():
+        _assign_topics({**by_id[task_id], "_finished": finished[task_id]}, task_blocks)
+        blocks += task_blocks
+    blocks.sort(key=lambda b: (b["date"], b["start"]))
+    return {"blocks": blocks, "shortfalls": shortfalls}
+
+
+def _block(task: dict, day: str, start: int, hours: float, id=None, done=False, focus="", topics=()) -> dict:
+    return {
+        "id":         id,
+        "date":       day,
+        "start":      start,
+        "due_date":   task["due_date"],
+        "task_id":    task["id"],
+        "task_title": task["title"],
+        "class_id":   task.get("class_id"),
+        "class_name": task.get("class_name", ""),
+        "color":      task.get("color", "#6366f1"),
+        "hours":      hours,
+        "type":       task["type"],
+        "done":       done,
+        "focus":      focus,
+        "topics":     list(topics),
+    }
+
+
+def finished_blocks(tasks: list[dict], sessions: list[dict]) -> list[dict]:
+    by_id = {t["id"]: t for t in tasks}
     return [
-        {
-            "date":       b["date"].isoformat(),
-            "due_date":   b["due_date"].isoformat(),
-            "task_id":    b["task_id"],
-            "task_title": b["task_title"],
-            "class_id":   b["class_id"],
-            "class_name": b["class_name"],
-            "color":      b["color"],
-            "hours":      b["hours"],
-            "type":       b["type"],
-        }
-        for b in capped
-        if b["hours"] >= 0.1
+        _block(by_id[x["task_id"]], x["date"], x["start"], x["hours"],
+               id=x["id"], done=True, focus=x["focus"], topics=x["topics"])
+        for x in sessions if x["done"] and x["task_id"] in by_id
     ]

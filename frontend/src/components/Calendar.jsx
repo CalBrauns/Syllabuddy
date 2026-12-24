@@ -1,19 +1,11 @@
-import { useState } from 'react'
 import dayjs from 'dayjs'
 import isoWeek from 'dayjs/plugin/isoWeek'
 import { deleteTask } from '../api'
 import SemesterView from './SemesterView'
+import WeekView from './WeekView'
+import { fmtRange } from '../time'
 
 dayjs.extend(isoWeek)
-
-const TYPE_COLORS = {
-  exam:       '#ef4444',
-  assignment: '#3b82f6',
-  project:    '#a855f7',
-  quiz:       '#f97316',
-  reading:    '#22c55e',
-  other:      '#6b7280',
-}
 
 const TYPE_LABELS = {
   exam:       'Exam',
@@ -24,20 +16,11 @@ const TYPE_LABELS = {
   other:      'Task',
 }
 
-const TYPE_ICONS = {
-  exam:       '📝',
-  assignment: '📄',
-  project:    '🗂',
-  quiz:       '❓',
-  reading:    '📖',
-  other:      '📌',
-}
-
 function escapeICS(str) {
   return String(str ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n')
 }
 
-function generateICS(tasks) {
+function generateICS(tasks, blocks) {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -59,6 +42,19 @@ function generateICS(tasks) {
       'END:VEVENT',
     )
   }
+  for (const b of blocks) {
+    // No time zone on purpose: 7 PM stays 7 PM wherever the calendar opens it
+    const at = dayjs(b.date).add(b.start, 'minute')
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:syllabuddy-session-${b.task_id}-${b.date}-${b.start}@syllabuddy`,
+      `DTSTART:${at.format('YYYYMMDD[T]HHmmss')}`,
+      `DTEND:${at.add(b.hours * 60, 'minute').format('YYYYMMDD[T]HHmmss')}`,
+      `SUMMARY:${escapeICS(b.focus ? `${b.focus} (${b.task_title})` : `Work on ${b.task_title}`)}`,
+      `DESCRIPTION:${escapeICS(`${b.class_name}, ${fmtRange(b)}`)}`,
+      'END:VEVENT',
+    )
+  }
   lines.push('END:VCALENDAR')
   return lines.join('\r\n')
 }
@@ -66,7 +62,7 @@ function generateICS(tasks) {
 function downloadICS(plan) {
   const tasks = plan?.tasks?.filter(t => !t.hidden) ?? []
   if (!tasks.length) return
-  const ics = generateICS(tasks)
+  const ics = generateICS(tasks, plan.blocks.filter(b => !b.done))
   const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' })
   const url  = URL.createObjectURL(blob)
   const a    = document.createElement('a')
@@ -76,7 +72,7 @@ function downloadICS(plan) {
   URL.revokeObjectURL(url)
 }
 
-export default function Calendar({ view, onViewChange, currentDate, onNavigate, plan, onRefresh, onToggle }) {
+export default function Calendar({ view, onViewChange, currentDate, onNavigate, plan, onRefresh, onToggle, onToggleBlock, onOpenBlock, onMoveBlock }) {
   const today = dayjs().format('YYYY-MM-DD')
 
   const tasksByDay = {}
@@ -96,7 +92,7 @@ export default function Calendar({ view, onViewChange, currentDate, onNavigate, 
     <div className="flex flex-col gap-4 flex-1">
 
       {/* Toolbar */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           {view !== 'semester' ? (
             <>
@@ -156,10 +152,14 @@ export default function Calendar({ view, onViewChange, currentDate, onNavigate, 
         <WeekView
           monday={currentDate}
           today={today}
+          plan={plan}
           tasksByDay={tasksByDay}
           blocksByDay={blocksByDay}
           onDelete={handleDeleteTask}
           onToggle={onToggle}
+          onToggleBlock={onToggleBlock}
+          onOpenBlock={onOpenBlock}
+          onMoveBlock={onMoveBlock}
         />
       )}
       {view === 'month' && (
@@ -173,84 +173,6 @@ export default function Calendar({ view, onViewChange, currentDate, onNavigate, 
         />
       )}
       {view === 'semester' && <SemesterView plan={plan} />}
-    </div>
-  )
-}
-
-// ── Week View ────────────────────────────────────────────────────────────────
-
-function WeekView({ monday, today, tasksByDay, blocksByDay, onDelete, onToggle }) {
-  const days = Array.from({ length: 7 }, (_, i) => dayjs(monday).add(i, 'day'))
-  const [checkedBlocks, setCheckedBlocks] = useState(new Set())
-
-  function toggleBlock(key) {
-    setCheckedBlocks(prev => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }
-
-  return (
-    <div className="overflow-x-auto -mx-4 md:mx-0 px-4 md:px-0">
-    <div className="grid grid-cols-7 gap-1.5 flex-1 min-w-[560px]">
-      {days.map(day => {
-        const key = day.format('YYYY-MM-DD')
-        const isToday = key === today
-        const isWeekend = day.day() === 0 || day.day() === 6
-        const tasks = tasksByDay[key] || []
-        const blocks = blocksByDay[key] || []
-        const totalHours = blocks.reduce((s, b) => s + b.hours, 0)
-
-        return (
-          <div
-            key={key}
-            className={`flex flex-col rounded-xl min-h-[500px] border transition
-              ${isToday ? 'border-white/15 bg-gray-950' : 'border-gray-900 bg-black'}`}
-          >
-            {/* Day header */}
-            <div className={`px-3 pt-3 pb-2.5 border-b ${isToday ? 'border-white/10' : 'border-gray-900'}`}>
-              <p className={`text-[13px] font-bold uppercase tracking-widest ${isWeekend ? 'text-gray-700' : 'text-gray-500'}`}>
-                {day.format('ddd')}
-              </p>
-              <div className={`mt-1 w-7 h-7 flex items-center justify-center rounded-full text-sm font-bold
-                ${isToday ? 'bg-white text-black' : isWeekend ? 'text-gray-600' : 'text-white'}`}>
-                {day.format('D')}
-              </div>
-            </div>
-
-            {/* Study blocks */}
-            {blocks.length > 0 && (
-              <div className={`px-2 pt-2 pb-2 border-b ${isToday ? 'border-white/5' : 'border-gray-900'}`}>
-                <p className="text-[13px] text-gray-500 uppercase tracking-widest font-semibold mb-1.5 px-1">
-                  {fmtMins(totalHours)} study
-                </p>
-                <div className="space-y-1">
-                  {blocks.slice(0, 3).map((b, i) => {
-                    const blockKey = `${b.task_id}-${b.date}`
-                    return <StudyBlock key={i} block={b} checked={checkedBlocks.has(blockKey)} onToggle={() => toggleBlock(blockKey)} />
-                  })}
-                  {blocks.length > 3 && (
-                    <p className="text-[11px] text-gray-600 px-1">+{blocks.length - 3} more</p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Due tasks */}
-            <div className="flex-1 p-2 space-y-1.5 overflow-hidden">
-              {tasks.slice(0, 3).map(t => (
-                <DueCard key={t.id} task={t} onDelete={onDelete} onToggle={onToggle} />
-              ))}
-              {tasks.length > 3 && (
-                <p className="text-[11px] text-gray-600 px-1">+{tasks.length - 3} more</p>
-              )}
-            </div>
-          </div>
-        )
-      })}
-    </div>
     </div>
   )
 }
@@ -366,65 +288,10 @@ function studyUrgencyColor(blockDate, dueDate) {
   return '#22c55e'                  // green: 7+ days out
 }
 
-function DueCard({ task, onDelete, onToggle }) {
-  const done = Boolean(task.hidden)
-  const color = done ? task.color : urgencyColor(task.due_date)
-
-  return (
-    <div className={`group rounded-lg border transition p-2 ${done ? 'border-gray-900 opacity-50' : 'bg-gray-950 border-gray-900 hover:border-gray-700'}`}>
-      <div className="flex items-start gap-1.5">
-        <div className="w-0.5 self-stretch rounded-full shrink-0" style={{ backgroundColor: color }} />
-        <input
-          type="checkbox"
-          checked={done}
-          onChange={() => onToggle?.(task.id)}
-          onClick={e => e.stopPropagation()}
-          className="shrink-0 w-3 h-3 rounded cursor-pointer mt-0.5"
-          style={{ accentColor: color }}
-        />
-        <div className="flex-1 min-w-0">
-          <p className={`text-[13px] font-medium leading-snug truncate ${done ? 'line-through text-gray-600' : 'text-gray-200'}`}>
-            {task.title}
-          </p>
-          <p className="text-[13px] mt-0.5 font-medium" style={{ color }}>
-            {TYPE_LABELS[task.type] || 'Task'} · {task.estimated_hours}h
-          </p>
-        </div>
-        <button
-          onClick={() => onDelete(task.id)}
-          className="opacity-0 group-hover:opacity-100 text-gray-700 hover:text-red-400 transition text-[12px] shrink-0 mt-0.5"
-        >✕</button>
-      </div>
-    </div>
-  )
-}
-
 function fmtMins(hours) {
   const mins = Math.round(hours * 60)
   if (mins < 60) return `${mins}m`
   const h = Math.floor(mins / 60)
   const m = mins % 60
   return m === 0 ? `${h}h` : `${h}h ${m}m`
-}
-
-function StudyBlock({ block, checked, onToggle }) {
-  const typeColor = TYPE_COLORS[block.type] || block.color
-  const urgency = studyUrgencyColor(block.date, block.due_date)
-
-  return (
-    <div className={`flex items-center gap-1.5 px-1 py-0.5 rounded hover:bg-gray-900 transition ${checked ? 'opacity-50' : ''}`}>
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={onToggle}
-        onClick={e => e.stopPropagation()}
-        className="shrink-0 w-3 h-3 rounded cursor-pointer"
-        style={{ accentColor: urgency }}
-      />
-      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: urgency }} />
-      <span className={`text-[12px] truncate ${checked ? 'line-through text-gray-600' : 'text-gray-300'}`}>
-        {fmtMins(block.hours)} · {block.task_title}
-      </span>
-    </div>
-  )
 }

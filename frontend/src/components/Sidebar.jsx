@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { uploadSyllabus, deleteClass, startCheckout, addVacation, deleteVacation } from '../api'
 
-export default function Sidebar({ classes, limits, visibleClasses, onToggleClass, onRefresh, onAddTask, onMobileClose, vacations }) {
+export default function Sidebar({ classes, limits, visibleClasses, onToggleClass, onRefresh, onAddTask, onMobileClose, vacations, onDraft, onOpenMyWeek, onOpenSettings }) {
   const [dragging, setDragging] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -17,15 +17,14 @@ export default function Sidebar({ classes, limits, visibleClasses, onToggleClass
   }
 
   async function handleFile(file) {
-    if (!file || !file.name.endsWith('.pdf')) {
+    if (!file || !file.name.toLowerCase().endsWith('.pdf')) {
       setError('Please upload a PDF file.')
       return
     }
     setError('')
     setLoading(true)
     try {
-      await uploadSyllabus(file)
-      onRefresh()
+      onDraft(await uploadSyllabus(file))
     } catch (e) {
       setError(e.message)
     } finally {
@@ -152,7 +151,7 @@ export default function Sidebar({ classes, limits, visibleClasses, onToggleClass
                   className={`flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-4 cursor-pointer transition
                     ${dragging ? 'border-white/30 bg-white/5' : 'border-gray-800 hover:border-gray-700'}`}
                 >
-                  <input type="file" accept=".pdf" className="hidden" onChange={e => handleFile(e.target.files[0])} />
+                  <input type="file" accept=".pdf" className="hidden" onChange={e => { handleFile(e.target.files[0]); e.target.value = '' }} />
                   {loading ? (
                     <div className="flex flex-col items-center gap-2">
                       <div className="w-4 h-4 border border-gray-700 border-t-white rounded-full animate-spin" />
@@ -171,6 +170,16 @@ export default function Sidebar({ classes, limits, visibleClasses, onToggleClass
               )}
 
               {error && <p className="mt-2 text-[10px] text-red-400">{error}</p>}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <button onClick={onOpenMyWeek} className="w-full text-left rounded-lg border border-gray-800 hover:border-gray-600 px-3 py-2 text-sm text-gray-200 transition">
+                My week
+                <span className="block text-xs text-gray-500">Class, work and study times</span>
+              </button>
+              <button onClick={onOpenSettings} className="md:hidden w-full text-left rounded-lg border border-gray-800 px-3 py-2 text-sm text-gray-200">
+                Study settings
+              </button>
             </div>
 
             {/* Vacation / Time Off */}

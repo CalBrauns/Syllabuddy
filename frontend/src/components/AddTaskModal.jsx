@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { createTask } from '../api'
+import { parseTopics } from '../time'
 
 const TASK_TYPES = ['assignment', 'exam', 'project', 'quiz', 'reading', 'other']
 
@@ -20,9 +21,12 @@ export default function AddTaskModal({ classes, onClose, onRefresh }) {
     due_date: '',
     estimated_hours: 1.0,
     description: '',
+    topics: '',
   })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+
+  const hasTopics = ['exam', 'quiz', 'project'].includes(fields.type)
 
   function set(key, value) {
     setFields(prev => ({ ...prev, [key]: value }))
@@ -41,6 +45,7 @@ export default function AddTaskModal({ classes, onClose, onRefresh }) {
         ...fields,
         class_id: Number(fields.class_id),
         estimated_hours: Number(fields.estimated_hours),
+        topics: hasTopics ? parseTopics(fields.topics) : [],
       })
       onRefresh()
       onClose()
@@ -110,6 +115,21 @@ export default function AddTaskModal({ classes, onClose, onRefresh }) {
               className={inputCls}
             />
           </div>
+
+          {hasTopics && (
+            <div>
+              <label className="text-[10px] text-gray-600 font-semibold uppercase tracking-widest block mb-1">
+                {fields.type === 'project' ? 'Steps' : 'What it covers'}
+              </label>
+              <input
+                type="text"
+                value={fields.topics}
+                onChange={e => set('topics', e.target.value)}
+                placeholder={fields.type === 'project' ? 'Research, Outline, Draft, Edit' : 'Chapter 3, Chapter 4'}
+                className={inputCls}
+              />
+            </div>
+          )}
 
           <div>
             <label className="text-[10px] text-gray-600 font-semibold uppercase tracking-widest block mb-1">

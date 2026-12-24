@@ -7,7 +7,12 @@ import Calendar from './components/Calendar'
 import TodayPanel from './components/TodayPanel'
 import AddTaskModal from './components/AddTaskModal'
 import SettingsModal from './components/SettingsModal'
-import { getClasses, getPlan, getLimits, toggleTask, setTokenGetter } from './api'
+import ReviewModal from './components/ReviewModal'
+import MyWeekModal from './components/MyWeekModal'
+import SessionModal from './components/SessionModal'
+import TestProgress from './components/TestProgress'
+import { getClasses, getPlan, getLimits, toggleTask, setSessionDone, moveSession, skipDay, resetSession, setTokenGetter } from './api'
+import { blockKey } from './time'
 
 dayjs.extend(isoWeek)
 
@@ -57,9 +62,13 @@ function AppInner() {
   const [showAddTask, setShowAddTask] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [showMyWeek, setShowMyWeek] = useState(false)
+  const [draft, setDraft] = useState(null)
+  const [openBlock, setOpenBlock] = useState(null)
+  const [error, setError] = useState('')
 
-  const refresh = useCallback(async () => {
-    setLoading(true)
+  const refresh = useCallback(async ({ quiet = false } = {}) => {
+    if (!quiet) setLoading(true)
     try {
       const [cls, lim, p] = await Promise.all([
         getClasses(),
@@ -102,6 +111,26 @@ function AppInner() {
     toggleTask(id)
   }
 
+  // Save a change to a session, then re-plan around it
+  async function change(action) {
+    await action()
+    await refresh({ quiet: true })
+  }
+
+  async function handleToggleBlock(block) {
+    const key = blockKey(block)
+    const mark = done => setPlan(prev => prev && {
+      ...prev, blocks: prev.blocks.map(b => blockKey(b) === key ? { ...b, done } : b),
+    })
+    mark(!block.done)
+    try {
+      await change(() => setSessionDone(block, !block.done))
+    } catch (e) {
+      mark(block.done)
+      setError(e.message)
+    }
+  }
+
   useEffect(() => {
     refresh()
     // Clean up Stripe redirect params without reloading
@@ -136,6 +165,7 @@ function AppInner() {
     ...plan,
     tasks: plan.tasks?.filter(t => visibleClasses.has(t.class_id)) ?? [],
     blocks: plan.blocks?.filter(b => visibleClasses.has(b.class_id)) ?? [],
+    shortfalls: plan.shortfalls?.filter(s => visibleClasses.has(s.class_id)) ?? [],
   } : null
 
   return (
@@ -147,6 +177,7 @@ function AppInner() {
           <div className="w-5 h-5 rounded bg-white flex items-center justify-center text-black font-bold text-[10px]">S</div>
           <span className="text-sm font-semibold text-white">Syllabuddy</span>
         </div>
+        <div className="ml-auto mr-3 flex"><UserButton afterSignOutUrl="/" /></div>
         <button
           onClick={() => setMobileMenuOpen(true)}
           className="text-gray-500 hover:text-white p-1 transition"
@@ -181,8 +212,32 @@ function AppInner() {
           vacations={vacations}
           onAddTask={() => { setShowAddTask(true); setMobileMenuOpen(false) }}
           onMobileClose={() => setMobileMenuOpen(false)}
+          onDraft={d => { setDraft(d); setMobileMenuOpen(false) }}
+          onOpenMyWeek={() => { setShowMyWeek(true); setMobileMenuOpen(false) }}
+          onOpenSettings={() => { setShowSettings(true); setMobileMenuOpen(false) }}
         />
       </div>
+
+      {draft && (
+        <ReviewModal draft={draft} onClose={() => setDraft(null)} onSaved={() => { setDraft(null); refresh() }} />
+      )}
+
+      {showMyWeek && (
+        <MyWeekModal busy={plan?.busy ?? []} onClose={() => setShowMyWeek(false)} onChanged={() => refresh({ quiet: true })} />
+      )}
+
+      {openBlock && (
+        <SessionModal
+          block={openBlock}
+          onClose={() => setOpenBlock(null)}
+          actions={{
+            toggle: b => change(() => setSessionDone(b, !b.done)),
+            move: (...args) => change(() => moveSession(...args)),
+            skip: b => change(() => skipDay(b)),
+            reset: b => change(() => resetSession(b)),
+          }}
+        />
+      )}
 
       {showSettings && (
         <SettingsModal onClose={() => setShowSettings(false)} onRefresh={refresh} />
@@ -219,7 +274,25 @@ function AppInner() {
           </div>
         </div>
 
-        {filteredPlan && <TodayPanel plan={filteredPlan} onToggle={handleToggle} />}
+        {filteredPlan && <TodayPanel plan={filteredPlan} onToggle={handleToggle} onToggleBlock={handleToggleBlock} onOpenBlock={setOpenBlock} />}
+
+        {filteredPlan && <ShortfallNotice shortfalls={filteredPlan.shortfalls} />}
+
+        {error && (
+          <p role="alert" className="flex justify-between gap-3 rounded-xl border border-red-500/30 px-5 py-3 text-sm text-red-300">
+            {error}
+            <button onClick={() => setError('')} aria-label="Dismiss">✕</button>
+          </p>
+        )}
+
+        {filteredPlan && classes.length > 0 && filteredPlan.busy.length === 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800 px-5 py-4">
+            <p className="text-sm text-gray-300">Add your class and work times so study sessions don't land on top of them.</p>
+            <button onClick={() => setShowMyWeek(true)} className="rounded-lg bg-white text-black text-sm font-bold px-4 py-2 hover:bg-gray-200">Set up my week</button>
+          </div>
+        )}
+
+        {filteredPlan && <TestProgress plan={filteredPlan} onRefresh={() => refresh({ quiet: true })} />}
 
         {filteredPlan && <StatsBar plan={filteredPlan} currentDate={currentDate} view={view} />}
 
@@ -236,9 +309,31 @@ function AppInner() {
             plan={filteredPlan}
             onRefresh={refresh}
             onToggle={handleToggle}
+            onToggleBlock={handleToggleBlock}
+            onOpenBlock={setOpenBlock}
+            onMoveBlock={(...args) => change(() => moveSession(...args)).catch(e => setError(e.message))}
           />
         )}
       </main>
+    </div>
+  )
+}
+
+function ShortfallNotice({ shortfalls }) {
+  if (!shortfalls?.length) return null
+  return (
+    <div className="rounded-xl border border-yellow-500/20 bg-yellow-500/5 px-5 py-4">
+      <p className="text-sm font-semibold text-gray-200">Some study time doesn't fit yet</p>
+      <ul className="mt-2 space-y-1">
+        {shortfalls.map(s => (
+          <li key={s.task_id} className="text-sm text-gray-400">
+            {s.task_title}{s.class_name ? ` (${s.class_name})` : ''}: {s.hours}h more needed before {dayjs(s.due_date).format('ddd, MMM D')}
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-gray-500 mt-2">
+        Check off sessions you've finished, raise your daily study cap, or lower the task's hours.
+      </p>
     </div>
   )
 }
@@ -262,7 +357,7 @@ function StatsBar({ plan, currentDate, view }) {
     : [
         { label: 'Upcoming', value: upcoming.length },
         { label: `Due this ${view}`, value: windowTasks.length },
-        { label: `Study this ${view}`, value: `${windowStudy.toFixed(1)}h` },
+        { label: `Study this ${view}`, value: `${windowStudy}h` },
       ]
 
   return (
