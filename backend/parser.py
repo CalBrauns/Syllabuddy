@@ -7,6 +7,7 @@ next table's week number. Word files and very long PDFs are read as text.
 import base64
 import io
 import json
+import logging
 import os
 import re
 import zipfile
@@ -16,6 +17,7 @@ import anthropic
 import docx
 import pdfplumber
 
+log = logging.getLogger(__name__)
 client = anthropic.Anthropic()
 
 MODEL = os.getenv("SYLLABUS_MODEL", "claude-sonnet-5-6")
@@ -154,7 +156,10 @@ def parse_syllabus(filename: str, data: bytes) -> dict:
             messages=[{"role": "user", "content": content}],
         ) as stream:
             resp = stream.get_final_message()
-    except anthropic.BadRequestError:
+    except anthropic.BadRequestError as e:
+        log.warning("Claude refused a syllabus: %s", e)
+        if "credit balance" in str(e):
+            raise  # our account is out of credit; the file is fine
         raise ValueError("That file couldn't be read. Try a clearer copy or a PDF.")
     if resp.stop_reason == "max_tokens":
         raise ValueError("That syllabus has too many items to read at once. Try splitting the file.")

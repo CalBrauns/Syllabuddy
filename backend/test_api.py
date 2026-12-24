@@ -7,6 +7,8 @@ import uuid
 from datetime import date, timedelta
 from pathlib import Path
 
+import anthropic
+import httpx
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
@@ -369,3 +371,15 @@ def test_no_login_mode_refuses_the_live_database():
         assert client.get("/plan").status_code == 401
     finally:
         main.app.dependency_overrides[main.get_current_user] = lambda: user["id"]
+
+
+def test_running_out_of_credit_does_not_blame_the_file(monkeypatch):
+    def refuse(message):
+        def stream(**_):
+            response = httpx.Response(400, request=httpx.Request("POST", "https://api.anthropic.com"))
+            raise anthropic.BadRequestError(message, response=response, body=None)
+        monkeypatch.setattr(main.syllabus_parser.client.messages, "stream", stream)
+        return client.post("/upload", files={"file": ("photo.png", b"x", "image/png")}).status_code
+
+    assert refuse("Your credit balance is too low to access the Anthropic API.") == 503
+    assert refuse("Could not process image") == 422
