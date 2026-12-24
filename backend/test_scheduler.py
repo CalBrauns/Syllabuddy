@@ -2,7 +2,9 @@ import random
 from collections import defaultdict
 from datetime import date, timedelta
 
-from scheduler import generate_study_plan
+import pytest
+
+from scheduler import generate_study_plan, join_topics
 
 T = date(2027, 2, 1)
 
@@ -146,3 +148,18 @@ def test_nothing_is_planned_earlier_today():
 def test_no_fifteen_minute_scraps_when_there_is_room():
     p = generate_study_plan([task(1, "project", "2027-02-26", 6)], T)
     assert min(b["hours"] for b in p["blocks"]) >= 0.5
+
+
+@pytest.mark.parametrize("topics, title", [
+    (["Chapter 3"], "Chapter 3"),
+    (["Module 1: Graphs; Describing Distributions"], "Module 1: Graphs; Describing Distributions"),
+    (["Module 0: Intro to R", "Module 1: Graphs (part 2)", "Module 2 - Sampling"], "Modules 0–2"),
+    (["Ch. 11", "Chapter 13", "Chapter 12: DNA"], "Chapters 11–13"),
+    (["Module 0", "Module 2"], "Modules 0, 2"),
+    (["Chapters 1-5", "Chapters 6-9"], "Chapters 1-5, Chapters 6-9"),
+    (["Outline", "Draft"], "Outline, Draft"),
+    (["Supply and demand in open markets", "Elasticity of demand", "Consumer choice"],
+     "Supply and demand in open markets, and 2 more"),
+])
+def test_session_titles_stay_short(topics, title):
+    assert join_topics(topics) == title

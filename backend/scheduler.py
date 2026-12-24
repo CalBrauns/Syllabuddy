@@ -165,16 +165,28 @@ def _take_slots(slots: list[bool], units: int, preferred: int) -> list[tuple[int
     return pieces
 
 
+MAX_FOCUS = 60
+# "Chapter 3", "Ch. 3: Memory" or "Unit 3 - Memory", but not "Chapters 1-5"
+_NUMBERED = re.compile(r"([A-Za-z]+)\.?\s*(\d+)(?:\s*[:(].*|\s+[-–—]\s+\D.*)?", re.S)
+
+
 def join_topics(topics: list[str]) -> str:
-    """["Chapter 3", "Chapter 4"] -> "Chapters 3–4"; ["Module 0", "Module 2"] -> "Modules 0, 2"."""
-    parts = [re.fullmatch(r"([A-Za-z]+)\.?\s*(\d+)", t.strip()) for t in topics]
-    if len(topics) > 1 and all(parts):
+    """["Chapter 3", "Chapter 4: Memory"] -> "Chapters 3–4"; ["Module 0", "Module 2"] -> "Modules 0, 2".
+    A long list of names becomes "Supply and demand, and 4 more"."""
+    if len(topics) < 2:
+        return "".join(topics)
+    parts = [_NUMBERED.fullmatch(t.strip()) for t in topics]
+    if all(parts):
         words = {re.sub(r"^(ch|chap)$", "chapter", p.group(1).lower()) for p in parts}
         if len(words) == 1:
-            n = [int(p.group(2)) for p in parts]
-            run = n == list(range(n[0], n[0] + len(n)))
-            return f"{words.pop().capitalize()}s " + (f"{n[0]}–{n[-1]}" if run else ", ".join(map(str, n)))
-    return ", ".join(topics)
+            n = sorted({int(p.group(2)) for p in parts})
+            word = words.pop().capitalize()
+            if len(n) == 1:
+                return f"{word} {n[0]}"
+            run = n == list(range(n[0], n[-1] + 1))
+            return f"{word}s " + (f"{n[0]}–{n[-1]}" if run else ", ".join(map(str, n)))
+    joined = ", ".join(topics)
+    return joined if len(joined) <= MAX_FOCUS else f"{topics[0]}, and {len(topics) - 1} more"
 
 
 def _assign_topics(task: dict, blocks: list[dict]):
