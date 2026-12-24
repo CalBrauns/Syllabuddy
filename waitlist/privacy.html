@@ -43,8 +43,9 @@ li + li { margin-top: .375rem; }
   <h2>When you use the app</h2>
   <ul>
     <li><strong>Your account details,</strong> such as your name and email, so you can log in.</li>
-    <li><strong>What's in your syllabi.</strong> We send the text to Claude, an AI made by Anthropic, to find your dates and chapters. We save the classes and tasks it finds, not the PDF you upload.</li>
+    <li><strong>What's in your syllabi.</strong> We send it to Claude, an AI made by Anthropic, to find your dates and chapters. If you upload a scan or photo, we send Claude the file itself. We save the classes and tasks it finds, not your file.</li>
     <li><strong>Your schedule,</strong> including the busy times, time off and study sessions you add or finish, so we can plan around them.</li>
+    <li><strong>Your time zone and preferred hour,</strong> if you turn on the daily study email. Every one has a link to stop them.</li>
     <li><strong>Whether you've paid.</strong> Stripe takes your payment. We never see your full card number.</li>
   </ul>
   <p>Syllabi often list an instructor's name or contact details. If you'd rather not share something in a syllabus, remove it before you upload.</p>
@@ -55,7 +56,8 @@ li + li { margin-top: .375rem; }
     <li>Supabase stores our data</li>
     <li>Vercel hosts our website</li>
     <li>Clerk handles logins, and uses cookies to keep you signed in</li>
-    <li>Anthropic reads syllabus text</li>
+    <li>Anthropic reads syllabi</li>
+    <li>Resend sends our emails</li>
     <li>Stripe handles payments</li>
   </ul>
   <p>Like most hosting companies, they may keep basic logs, such as IP addresses and browser types. We'd also share information if the law required it.</p>
@@ -64,7 +66,8 @@ li + li { margin-top: .375rem; }
   <p>We keep your information while you're on the waitlist or have an account. When you ask us to delete it, we will within 30 days, except for anything we're legally required to keep, such as payment records.</p>
 
   <h2>Your choices</h2>
-  <p>Email <a href="mailto:CONTACT_EMAIL">CONTACT_EMAIL</a> to see, correct or delete your information, or to leave the waitlist. You don't need to give a reason.</p>
+  <p>In the app, open Account to download your information or delete your account. Deleting it removes your classes, study plan and login, and cancels any subscription.</p>
+  <p>You can also email <a href="mailto:CONTACT_EMAIL">CONTACT_EMAIL</a> to see, correct or delete your information, or to leave the waitlist. You don't need to give a reason.</p>
 
   <h2>Age</h2>
   <p>Syllabuddy is made for college students and isn't meant for anyone under 13. If you think a child under 13 has given us information, email us and we'll delete it.</p>
