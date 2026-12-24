@@ -2,20 +2,43 @@ import hashlib
 import hmac
 import json
 import os
-import tempfile
 import time
+import uuid
 from datetime import date, timedelta
+from pathlib import Path
 
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from psycopg.conninfo import make_conninfo
+
+TEST_URL = os.getenv("TEST_DATABASE_URL")
+if not TEST_URL:
+    pytest.skip("Set TEST_DATABASE_URL to run the API tests", allow_module_level=True)
+
+# Everything happens in a throwaway schema, so existing tables are never touched
+SCHEMA = f"test_{uuid.uuid4().hex}"
 os.environ.update(
-    DB_PATH=os.path.join(tempfile.mkdtemp(), "test.db"),
+    DATABASE_URL=make_conninfo(TEST_URL, options=f"-c search_path={SCHEMA}"),
     ANTHROPIC_API_KEY="test",
     STRIPE_WEBHOOK_SECRET="whsec_test",
 )
-
-import pytest
-from fastapi.testclient import TestClient
+with psycopg.connect(TEST_URL) as conn:
+    conn.execute(f"CREATE SCHEMA {SCHEMA}")
+    conn.execute(f"SET search_path = {SCHEMA}")
+    for path in sorted((Path(__file__).parent.parent / "supabase" / "migrations").glob("*.sql")):
+        conn.execute(path.read_text())
 
 import main
+
+
+@pytest.fixture(scope="module", autouse=True)
+def drop_schema():
+    yield
+    main.db.pool.close()
+    with psycopg.connect(TEST_URL) as conn:
+        conn.execute(f"DROP SCHEMA {SCHEMA} CASCADE")
+
 
 client = TestClient(main.app)
 user = {"id": ""}
@@ -111,3 +134,37 @@ def test_paid_checkout_unlocks_premium_even_when_events_arrive_backwards():
     assert premium()
     send("customer.subscription.deleted", {"id": "sub_1", "object": "subscription", "customer": "cus_1"})
     assert not premium()
+
+
+def test_tasks_settings_time_off_and_delete():
+    cid = import_exam()
+    task = client.post("/tasks", json={"class_id": cid, "title": "Essay", "type": "project",
+                                       "due_date": day(12), "estimated_hours": 3, "topics": ["Draft"]}).json()
+    assert (task["due_date"], task["topics"], task["class_name"]) == (day(12), ["Draft"], "Bio")
+    edited = client.patch(f"/tasks/{task['id']}", json={"topics": ["Outline", "Draft"], "estimated_hours": 4}).json()
+    assert (edited["topics"], edited["estimated_hours"], edited["title"]) == (["Outline", "Draft"], 4, "Essay")
+    assert client.patch(f"/tasks/{task['id']}", json={"type": "nonsense"}).status_code == 422
+    assert client.post(f"/tasks/{task['id']}/toggle").json()["hidden"] is True
+    assert [t["title"] for t in client.get("/tasks").json()] == ["Midterm"]
+    assert len(client.get(f"/tasks/sidebar/{cid}").json()) == 2
+
+    assert client.post("/settings/scheduler", json={"daily_cap": 3}).json()["daily_cap"] == 3
+    assert client.get("/settings/scheduler").json()["spread_exam"] == 7
+    vid = client.post("/vacations", json={"start_date": day(1), "end_date": day(2)}).json()["id"]
+    assert client.get("/vacations").json()[0]["end_date"] == day(2)
+    client.delete(f"/vacations/{vid}")
+
+    b = blocks()[0]
+    client.post("/sessions", json={k: b[k] for k in ("task_id", "date", "start", "hours")} | {"done": True})
+    client.delete(f"/classes/{cid}")
+    plan = client.get("/plan").json()
+    assert plan["tasks"] == plan["blocks"] == plan["vacations"] == []
+
+
+def test_supabase_public_api_is_locked_out():
+    with main.db.pool.connection() as conn:
+        rows = conn.execute("""
+            SELECT relname, relrowsecurity FROM pg_class
+            WHERE relkind = 'r' AND relnamespace = current_schema()::regnamespace
+        """).fetchall()
+    assert len(rows) == 7 and all(r["relrowsecurity"] for r in rows)

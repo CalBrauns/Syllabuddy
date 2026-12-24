@@ -31,8 +31,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-db.init_db()
-
 
 def _is_premium(user_id: str) -> bool:
     return db.get_setting("premium", user_id=user_id) == "true"
@@ -111,21 +109,25 @@ class ClassImport(BaseModel):
 @app.post("/classes/import")
 def import_class(body: ClassImport, user_id: str = Depends(get_current_user)):
     _check_class_limit(user_id)
-    class_id = db.create_class(body.class_name, _next_color(user_id), user_id)
-    db.insert_tasks([{**t.model_dump(mode="json"), "class_id": class_id} for t in body.tasks])
+    class_id = db.create_class(
+        body.class_name, _next_color(user_id), user_id, [t.model_dump() for t in body.tasks])
     return {"class_id": class_id, "class_name": body.class_name, "task_count": len(body.tasks)}
 
 
 # ── Tasks ─────────────────────────────────────────────────────────────────────
 
-class TaskCreate(BaseModel):
+class TaskCreate(ImportTask):
     class_id: int
-    title: str
-    type: str
-    due_date: str
-    description: str = ""
-    estimated_hours: float = 1.0
-    topics: list[str] = []
+    estimated_hours: float = Field(default=1.0, gt=0, le=100)
+
+
+class TaskEdit(BaseModel):
+    title: str | None = Field(default=None, min_length=1)
+    type: TaskType | None = None
+    due_date: date | None = None
+    description: str | None = None
+    estimated_hours: float | None = Field(default=None, gt=0, le=100)
+    topics: list[str] | None = None
 
 
 @app.post("/tasks")
@@ -147,7 +149,7 @@ def list_tasks(
 
 @app.get("/tasks/sidebar/{class_id}")
 def sidebar_tasks(class_id: int, user_id: str = Depends(get_current_user)):
-    return db.get_tasks_for_sidebar(class_id, user_id)
+    return db.get_tasks(user_id, class_id, include_hidden=True)
 
 
 @app.post("/tasks/{task_id}/toggle")
@@ -163,8 +165,8 @@ def remove_task(task_id: int, user_id: str = Depends(get_current_user)):
 
 
 @app.patch("/tasks/{task_id}")
-def edit_task(task_id: int, fields: dict, user_id: str = Depends(get_current_user)):
-    db.update_task(task_id, fields, user_id)
+def edit_task(task_id: int, fields: TaskEdit, user_id: str = Depends(get_current_user)):
+    db.update_task(task_id, fields.model_dump(exclude_none=True), user_id)
     return db.get_task(task_id, user_id)
 
 
@@ -188,9 +190,6 @@ def get_plan(
         monday = today - timedelta(days=today.weekday())
 
     all_tasks = db.get_tasks(user_id, include_hidden=True)
-    class_map = {c["id"]: c["name"] for c in db.get_classes(user_id)}
-    for t in all_tasks:
-        t["class_name"] = class_map.get(t["class_id"], "")
     active_tasks = [t for t in all_tasks if not t["hidden"]]
     vacations = db.get_vacations(user_id)
     sched_settings = db.get_scheduler_settings(user_id)
@@ -338,8 +337,8 @@ def remove_busy(busy_id: int, user_id: str = Depends(get_current_user)):
 
 class VacationCreate(BaseModel):
     label: str = ""
-    start_date: str
-    end_date: str
+    start_date: date
+    end_date: date
 
 
 @app.get("/vacations")
@@ -367,7 +366,7 @@ def get_scheduler_settings(user_id: str = Depends(get_current_user)):
 
 
 @app.post("/settings/scheduler")
-def update_scheduler_settings(updates: dict, user_id: str = Depends(get_current_user)):
+def update_scheduler_settings(updates: dict[str, float], user_id: str = Depends(get_current_user)):
     db.set_scheduler_settings(updates, user_id)
     return db.get_scheduler_settings(user_id)
 
