@@ -354,3 +354,18 @@ def test_feedback_is_saved_limited_and_deleted_with_the_account(configured, monk
     assert [f["message"] for f in client.get("/account/export").json()["feedback"]] == ["Wrong date", "Love it"]
     client.delete("/account")
     assert client.get("/account/export").json()["feedback"] == []
+
+
+def test_no_login_mode_refuses_the_live_database():
+    import subprocess
+    import sys
+    run = lambda host: subprocess.run(
+        [sys.executable, "-B", "-c", "import auth"], cwd=os.path.dirname(os.path.abspath(__file__)), capture_output=True,
+        env={**os.environ, "DEV_MODE": "true", "DATABASE_URL": f"postgresql://postgres@{host}/postgres"}, text=True)
+    assert "only works with a database on this computer" in run("aws-0.pooler.supabase.com:5432").stderr
+    assert run("127.0.0.1:54329").returncode == 0
+    del main.app.dependency_overrides[main.get_current_user]
+    try:
+        assert client.get("/plan").status_code == 401
+    finally:
+        main.app.dependency_overrides[main.get_current_user] = lambda: user["id"]

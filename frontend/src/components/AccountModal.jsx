@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react'
-import { useClerk } from '@clerk/clerk-react'
 import Modal, { inputCls, labelCls, primaryCls, secondaryCls } from './Modal'
 import { deleteAccount, exportAccount, getReminders, openBilling, saveReminders, stopReminders } from '../api'
 import { fmtTime } from '../time'
 import { THEMES } from '../themes'
 
-export default function AccountModal({ premium, theme, onTheme, onClose }) {
-  const { signOut } = useClerk()
+export default function AccountModal({ signOut, premium, theme, onTheme, onClose }) {
   const [reminders, setReminders] = useState(null)
   const [deleting, setDeleting] = useState(false)
   const [typed, setTyped] = useState('')
@@ -36,7 +34,7 @@ export default function AccountModal({ premium, theme, onTheme, onClose }) {
 
   const remove = () => run(async () => {
     await deleteAccount()
-    await signOut({ redirectUrl: '/' })
+    await signOut()
   })
 
   if (deleting) {

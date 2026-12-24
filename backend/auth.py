@@ -4,6 +4,7 @@ from collections import Counter
 
 import httpx
 import jwt
+from psycopg.conninfo import conninfo_to_dict
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -11,7 +12,13 @@ CLERK_JWKS_URL = os.getenv("CLERK_JWKS_URL", "")
 ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")]
 REQUESTS_PER_MINUTE = 240
 
-security = HTTPBearer()
+# Skips logins when testing on your own computer: everyone is "dev_user".
+# Refuses to start against any database that isn't on this computer.
+DEV_MODE = os.getenv("DEV_MODE", "").lower() == "true"
+if DEV_MODE and conninfo_to_dict(os.getenv("DATABASE_URL", "")).get("host") not in ("127.0.0.1", "localhost"):
+    raise RuntimeError("DEV_MODE only works with a database on this computer.")
+
+security = HTTPBearer(auto_error=False)
 _keys: dict = {}
 _keys_fetched = 0.0
 
@@ -54,8 +61,12 @@ def _limit(user_id: str):
 
 
 def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
 ) -> str:
+    if DEV_MODE:
+        return "dev_user"
+    if credentials is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
     try:
         user_id = verify(credentials.credentials)
     except Exception:

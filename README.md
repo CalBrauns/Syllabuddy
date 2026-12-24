@@ -54,10 +54,15 @@ Set `BETA_MODE` to `true`. Only the database, Claude and Clerk settings, `FRONTE
 - In Clerk, turn off "Allow users to delete their accounts". Deleting from Syllabuddy also removes their data and cancels billing; Clerk's own button wouldn't.
 - In Stripe, turn on the customer portal so students can cancel.
 
-## Run it locally
+## Test it on your own computer
 
-    cd backend && pip install -r requirements.txt && uvicorn main:app --reload
-    cd frontend && npm install && npm run dev
+On Windows, double-click **Start Syllabuddy.bat**. Anywhere else, run `python dev.py`.
+
+You need Python 3.10+, Node 20+, and a Claude API key in `backend/.env` (never commit that file):
+
+    ANTHROPIC_API_KEY=sk-ant-...
+
+It installs what it needs, then opens the app with no login and unlimited classes. It uses its own database in the `.dev` folder, not Supabase. Delete `.dev` to start fresh.
 
 ## Tests
 
