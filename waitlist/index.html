@@ -7,22 +7,22 @@
 <meta name="description" content="Syllabuddy reads your syllabi and plans your study week around classes and work. Join the waitlist.">
 <meta property="og:title" content="Know what to study tonight">
 <meta property="og:description" content="Syllabuddy reads your syllabi and plans your study week around classes and work.">
-<meta name="theme-color" content="#ffef3e">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%2316151a'/><rect x='6' y='13' width='20' height='8' fill='%23ffef3e'/></svg>">
+<meta name="theme-color" content="#cfc8ff">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%231b1633'/><rect x='6' y='13' width='20' height='8' fill='%23cfc8ff'/></svg>">
 <link rel="preload" href="gabarito.woff2" as="font" type="font/woff2" crossorigin>
 <style>
 @font-face { font-family: Gabarito; src: url(gabarito.woff2) format("woff2"); font-weight: 400 900; font-display: swap; }
 
 :root {
-  --highlighter: #ffef3e;
-  --ink: #16151a;
+  --lavender: #cfc8ff;
+  --ink: #1b1633;
   --pencil: #55525e;
   --paper: #ffffff;
   --rule: #dcdae2;
-  --pen: #2a3fd0;
+  --pen: #4a35b8;
 }
 * { box-sizing: border-box; margin: 0; }
-body { background: var(--highlighter); color: var(--ink); font: 400 1.125rem/1.5 Gabarito, system-ui, sans-serif; }
+body { background: var(--lavender); color: var(--ink); font: 400 1.125rem/1.5 Gabarito, system-ui, sans-serif; }
 button, input { font: inherit; color: inherit; }
 :focus-visible { outline: 3px solid var(--pen); outline-offset: 2px; }
 
@@ -51,7 +51,7 @@ a { color: inherit; text-underline-offset: .15em; }
 /* The sample week, on a sheet of paper */
 .sheet { background: var(--paper); padding: 1.5rem 1.25rem 1.25rem; align-self: start; }
 .from-syllabus { font: 1.1875rem/1.4 "Times New Roman", Tinos, serif; }
-.from-syllabus mark { background: var(--highlighter); color: inherit; padding: .1em .25em; margin-left: -.25em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.from-syllabus mark { background: var(--lavender); color: inherit; padding: .1em .25em; margin-left: -.25em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .sheet h2 { font-size: 1.375rem; line-height: 1.2; font-weight: 800; margin-top: 1.25rem; }
 .sheet h2 + p { color: var(--pencil); font-size: 1rem; margin-top: .25rem; }
 
@@ -67,7 +67,7 @@ a { color: inherit; text-underline-offset: .15em; }
 .session button, .reset { background: none; border: 1.5px solid var(--ink); border-radius: 4px; padding: .375rem .625rem; font-size: 1rem; font-weight: 600; cursor: pointer; white-space: nowrap; min-height: 2.5rem; }
 .session button:hover, .reset:hover { background: var(--ink); color: var(--paper); }
 .exam strong { font-weight: 800; line-height: 1.75rem; }
-.landed { animation: swipe .7s ease-out; background: linear-gradient(var(--highlighter), var(--highlighter)) no-repeat 0 0 / 100% 100%; padding: .375rem .5rem; margin: 0 -.5rem; }
+.landed { animation: swipe .7s ease-out; background: linear-gradient(var(--lavender), var(--lavender)) no-repeat 0 0 / 100% 100%; padding: .375rem .5rem; margin: 0 -.5rem; }
 @keyframes swipe { from { background-size: 0 100%; } to { background-size: 100% 100%; } }
 .verdict { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-top: 1rem; min-height: 4.25rem; }
 .verdict p { font-weight: 600; line-height: 1.35; }
